@@ -8,7 +8,31 @@
 # not model. (The stock 'ipsec' module regenerates and alphabetically re-sorts each conn
 # body -- see ipsec-lib.pl:112 conn_lines() -- which silently strips comments on save.)
 
-BEGIN { push(@INC, ".."); };
+# Finding WebminCore.
+#
+# Every Webmin module opens with `BEGIN { push(@INC, ".."); }`, which works because a
+# module lives at <root>/<module> and miniserv chdir()s there before exec()ing the CGI.
+# miniserv passes no -I, and PERLLIB gets only <root>/vendor_perl -- so this one relative
+# entry is the ONLY way WebminCore.pm is found.
+#
+# That breaks when the module directory is a symlink pointing OUT of the Webmin tree,
+# which is the normal shape of a development install (and of a git checkout symlinked into
+# place). ".." is resolved by the kernel against the symlink's TARGET, so
+# /usr/share/webmin/remotswan/.. lands in the checkout's parent, not <root>, and the
+# module dies with "Can't locate WebminCore.pm" before it can report anything useful.
+# Webmin's own clone symlinks never hit this because they point back inside the tree.
+#
+# So: keep the conventional entry, and add the root that miniserv exports in SERVER_ROOT
+# (miniserv.pl:2614). Fall back to deriving it TEXTUALLY from $0 -- textual, because
+# asking the OS to resolve "$dir/.." would follow the symlink right back to the wrong
+# place.
+BEGIN {
+push(@INC, "..");
+push(@INC, $ENV{'SERVER_ROOT'}) if ($ENV{'SERVER_ROOT'} && -r "$ENV{'SERVER_ROOT'}/WebminCore.pm");
+if ($0 =~ m{^(.*)/[^/]+/[^/]+$} && -r "$1/WebminCore.pm") {
+	push(@INC, $1);
+	}
+};
 use WebminCore;
 &init_config();
 
