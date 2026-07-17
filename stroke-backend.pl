@@ -23,7 +23,11 @@
 #   { 'type' => 'conn'|'config'|'ca', 'name' => 'net-net',
 #     'values' => { 'left' => '1.2.3.4', ... },   # multi-valued keys joined with \0
 #     'order'  => [ 'left', 'right', ... ],       # source order, for stable rewrites
-#     'lines'  => { 'left' => 12, ... },          # per-directive line number
+#     'lines'  => { 'left' => [ 12 ], ... },      # ALL source lines for each directive:
+#                                                 # a key may legally repeat (also=), and
+#                                                 # the writer must be able to remove every
+#                                                 # line it owns, not just the last one.
+#     'indent' => "\t",                           # the body's own indent, for new lines
 #     'line' => 10, 'eline' => 20, 'file' => '/etc/ipsec.conf' }
 sub get_stroke_config
 {
@@ -50,12 +54,12 @@ foreach my $line (@$lref) {
 			push(@rv, @{&get_stroke_config($g, $seen)});
 			}
 		}
-	elsif ($l =~ /^\s+([^= ]+)\s*=\s*"([^"]*)"/ ||
-	       $l =~ /^\s+([^= ]+)\s*=\s*'([^']*)'/ ||
-	       $l =~ /^\s+([^= ]+)\s*=\s*(.*?)\s*$/) {
+	elsif ($l =~ /^(\s+)([^= ]+)\s*=\s*"([^"]*)"/ ||
+	       $l =~ /^(\s+)([^= ]+)\s*=\s*'([^']*)'/ ||
+	       $l =~ /^(\s+)([^= ]+)\s*=\s*(.*?)\s*$/) {
 		# A directive inside a section. ipsec.conf is indentation-scoped: directives
 		# are indented, section headers are not.
-		my ($k, $v) = (lc($1), $2);
+		my ($ind, $k, $v) = ($1, lc($2), $3);
 		if ($sect) {
 			if (exists($sect->{'values'}->{$k})) {
 				$sect->{'values'}->{$k} .= "\0".$v;
@@ -64,7 +68,8 @@ foreach my $line (@$lref) {
 				$sect->{'values'}->{$k} = $v;
 				push(@{$sect->{'order'}}, $k);
 				}
-			$sect->{'lines'}->{$k} = $lnum;
+			push(@{$sect->{'lines'}->{$k}}, $lnum);
+			$sect->{'indent'} ||= $ind;
 			$sect->{'eline'} = $lnum;
 			}
 		}
@@ -72,7 +77,8 @@ foreach my $line (@$lref) {
 		$sect = { 'type' => $1, 'name' => $2,
 			  'line' => $lnum, 'eline' => $lnum,
 			  'file' => $file, 'index' => scalar(@rv),
-			  'values' => { }, 'order' => [ ], 'lines' => { } };
+			  'values' => { }, 'order' => [ ], 'lines' => { },
+			  'indent' => undef };
 		push(@rv, $sect);
 		}
 	$lnum++;
@@ -359,6 +365,218 @@ foreach my $l (@lines) {
 		    'idx' => scalar(@rv) });
 	}
 return @rv;
+}
+
+# ---------------------------------------------------------------------------
+# Write path
+#
+# The rule that makes this module safe on a hand-tuned config: we only ever touch lines
+# for directives the UI actually owns. Comments, ordering, includes, blank lines and every
+# unmodelled directive are never regenerated -- they are simply not touched.
+#
+# The stock module does the opposite: conn_lines() (ipsec-lib.pl:112) rebuilds the whole
+# conn body from a hash and sorts the keys alphabetically, so saving any field strips the
+# conn's comments and reorders it.
+# ---------------------------------------------------------------------------
+
+# canonical_to_stroke(&tunnel)
+# Maps the canonical model back to the ipsec.conf directives it owns.
+# Returns a hashref of key => value; an undef/'' value means "remove this directive".
+#
+# Only keys the UI actually edits appear here. A key absent from this hash is never
+# considered for writing at all, which is what protects the 'unknown' bucket.
+sub canonical_to_stroke
+{
+my ($t) = @_;
+my %v;
+
+$v{'keyexchange'} = $t->{'version'} == 1 ? 'ikev1' :
+		    $t->{'version'} == 2 ? 'ikev2' : undef;
+
+foreach my $pair ([ 'local', 'left' ], [ 'remote', 'right' ]) {
+	my ($side, $p) = @$pair;
+	my $s = $t->{$side};
+	$v{$p} = $s->{'addrs'};
+	$v{$p.'sourceip'} = $s->{'sourceip'};
+
+	# ipsec.conf has exactly two auth slots per side; swanctl allows N rounds.
+	# Refuse rather than silently drop a round.
+	my @a = @{$s->{'auths'} || []};
+	if (@a > 2) {
+		&error(&text('stroke_eauthrounds', scalar(@a), $t->{'name'}));
+		}
+	$v{$p.'id'}    = $a[0] ? $a[0]->{'id'} : undef;
+	$v{$p.'auth'}  = $a[0] ? $a[0]->{'auth'} : undef;
+	$v{$p.'auth2'} = $a[1] ? $a[1]->{'auth'} : undef;
+	$v{$p.'cert'}  = $a[0] && @{$a[0]->{'certs'}||[]}
+			   ? join(",", @{$a[0]->{'certs'}}) : undef;
+	$v{$p.'ca'}    = $a[0] && @{$a[0]->{'cacerts'}||[]}
+			   ? join(",", @{$a[0]->{'cacerts'}}) : undef;
+	}
+
+# An ipsec.conf conn IS one traffic-selector pair. swanctl allows N children, so this is
+# the one conversion that genuinely cannot round-trip; refuse rather than lose a child.
+my @ch = @{$t->{'children'} || []};
+if (@ch > 1) {
+	&error(&text('stroke_echildren', scalar(@ch), $t->{'name'}));
+	}
+if (my $c = $ch[0]) {
+	$v{'leftsubnet'}  = @{$c->{'local_ts'}||[]}  ? join(",", @{$c->{'local_ts'}})  : undef;
+	$v{'rightsubnet'} = @{$c->{'remote_ts'}||[]} ? join(",", @{$c->{'remote_ts'}}) : undef;
+	$v{'type'} = $c->{'mode'} && $c->{'mode'} ne 'tunnel' ? $c->{'mode'} : undef;
+	$v{'auto'} = $c->{'start_action'} eq 'start' ? 'start' :
+		     $c->{'start_action'} eq 'trap'  ? 'route' : 'add';
+	$v{'dpdaction'} = $c->{'dpd_action'};
+	# swanctl is strict by default; stroke marks strict with a trailing '!'.
+	$v{'esp'} = @{$c->{'esp_proposals'}||[]}
+		      ? join(",", @{$c->{'esp_proposals'}}).($c->{'strict'} ? "!" : "")
+		      : undef;
+	}
+$v{'ike'} = @{$t->{'proposals'}||[]}
+	      ? join(",", @{$t->{'proposals'}}).($t->{'ike_strict'} ? "!" : "")
+	      : undef;
+
+# --- Lifetimes: invert the read-side conversion. ---
+# The model holds swanctl semantics (rekey_time = soft rekey point, life_time = hard
+# limit). ipsec.conf wants the hard limit plus a margin, so margin = life - rekey.
+my $ike_life  = &stroke_secs($t->{'life_time'});
+my $ike_rekey = &stroke_secs($t->{'rekey_time'});
+$v{'ikelifetime'} = &stroke_fmt_secs($ike_life);
+my $ch_life  = &stroke_secs($t->{'child_life_time'});
+my $ch_rekey = &stroke_secs($t->{'child_rekey_time'});
+$v{'keylife'} = &stroke_fmt_secs($ch_life);
+# rekeymargin is a single conn-wide value in ipsec.conf but the model tracks a rekey point
+# per SA type. Derive it from the child where possible (that is the one that rekeys most
+# often), else from the IKE SA.
+my $margin = defined($ch_life) && defined($ch_rekey) ? $ch_life - $ch_rekey :
+	     defined($ike_life) && defined($ike_rekey) ? $ike_life - $ike_rekey : undef;
+$v{'rekeymargin'} = &stroke_fmt_secs($margin);
+if (defined($t->{'rand_time'}) && defined($margin) && $margin > 0) {
+	$v{'rekeyfuzz'} = int(&stroke_secs($t->{'rand_time'}) * 100 / $margin)."%";
+	}
+
+$v{'dpddelay'} = $t->{'dpd_delay'};
+$v{'dpdtimeout'} = $t->{'dpd_timeout'};
+$v{'mobike'} = defined($t->{'mobike'}) ? ($t->{'mobike'} ? 'yes' : 'no') : undef;
+$v{'forceencaps'} = defined($t->{'encap'}) ? ($t->{'encap'} ? 'yes' : 'no') : undef;
+
+return \%v;
+}
+
+# save_stroke_tunnel(&tunnel)
+# Writes a canonical tunnel back to ipsec.conf by splicing only the lines it owns.
+sub save_stroke_tunnel
+{
+my ($t) = @_;
+my $sect = $t->{'raw'} || &error("save_stroke_tunnel: no raw section");
+my $conf = &get_stroke_config();
+# Re-resolve from the file as it is NOW, not from whatever the UI was rendered against.
+my ($fresh) = grep { $_->{'type'} eq 'conn' && $_->{'name'} eq $sect->{'name'} } @$conf;
+$fresh ||= $sect;
+
+# Diff SEMANTICALLY, not key-by-key.
+#
+# The read path normalises: authby=secret becomes psk auth rounds on both sides, a missing
+# type= becomes mode 'tunnel', and so on. A key-by-key diff against the raw directives
+# therefore sees "leftauth is not present but the model says psk" and helpfully adds
+# leftauth=psk -- rewriting the user's config on a save that changed nothing.
+#
+# So: render the CURRENT file through the same canonical->directives function as the
+# desired state, and compare those. Any field whose meaning is unchanged is not touched,
+# no matter which directive spelled it.
+my $cur = &stroke_to_canonical($conf, $fresh);
+my $new = &canonical_to_stroke($t);
+my $old = &canonical_to_stroke($cur);
+
+my @set;    # [ lineno, key, value ]
+my @del;    # lineno
+my @add;    # [ key, value ]
+my %writing;
+
+my $same = sub {
+	my ($a, $b) = @_;
+	return 1 if (!defined($a) && !defined($b));
+	return 0 if (!defined($a) || !defined($b));
+	return $a eq $b;
+	};
+
+foreach my $k (keys %$new) {
+	my $nv = $new->{$k};
+	$nv = undef if (defined($nv) && $nv eq '');
+	# Semantically unchanged -> leave the file alone entirely.
+	next if ($same->($nv, $old->{$k}));
+
+	my $owns = exists($fresh->{'values'}->{$k});
+	my @lines = @{$fresh->{'lines'}->{$k} || []};
+
+	if (!defined($nv)) {
+		# Cleared. Only remove a directive this conn actually owns -- if the value
+		# came from %default or also=, there is nothing here to remove.
+		push(@del, @lines) if ($owns);
+		next;
+		}
+	$writing{$k} = 1;
+	if ($owns) {
+		# Replace the first line; drop any extra lines for a repeated key.
+		push(@set, [ $lines[0], $k, $nv ]);
+		push(@del, @lines[1 .. $#lines]) if (@lines > 1);
+		next;
+		}
+	# Not owned: the value is inherited from %default / also=, and the user has
+	# changed it, so materialise an override here.
+	#
+	# No "is it still equal to the inherited value?" guard is needed: $old is itself
+	# the rendered EFFECTIVE state, so reaching this line already proves $nv differs
+	# from what would be inherited. (A guard here was tried; mutation-testing showed
+	# it could never fire.)
+	push(@add, [ $k, $nv ]);
+	}
+
+# authby= is the legacy way to spell both sides' auth at once. Once we write an explicit
+# leftauth/rightauth, leaving authby in place would leave the conn saying two different
+# things about the same setting.
+if (($writing{'leftauth'} || $writing{'rightauth'}) &&
+    exists($fresh->{'values'}->{'authby'})) {
+	push(@del, @{$fresh->{'lines'}->{'authby'}});
+	}
+
+return 0 if (!@set && !@del && !@add);
+
+my $lref = &read_file_lines($sect->{'file'});
+my $ind = $fresh->{'indent'} || "\t";
+
+# In-place replacements first: they do not move any line numbers.
+foreach my $s (@set) {
+	my ($ln, $k, $nv) = @$s;
+	my $old = $lref->[$ln];
+	my ($oind) = $old =~ /^(\s*)/;
+	my $line = $oind.$k."=".&stroke_quote($nv);
+	# Keep any trailing comment that was on the directive's line.
+	if ($old =~ /(\s+#.*)$/) { $line .= $1; }
+	$lref->[$ln] = $line;
+	}
+
+# Additions go at the end of the conn body, before any deletions shift things.
+foreach my $a (@add) {
+	splice(@$lref, $fresh->{'eline'} + 1, 0, $ind.$a->[0]."=".&stroke_quote($a->[1]));
+	$fresh->{'eline'}++;
+	}
+
+# Deletions last, highest line first, so earlier indices stay valid.
+foreach my $ln (sort { $b <=> $a } @del) {
+	splice(@$lref, $ln, 1);
+	}
+
+&flush_file_lines($sect->{'file'});
+return 1;
+}
+
+# stroke_quote(value)
+# ipsec.conf needs quotes around values containing whitespace.
+sub stroke_quote
+{
+my ($v) = @_;
+return $v =~ /\s/ && $v !~ /^"/ ? '"'.$v.'"' : $v;
 }
 
 # ---------------------------------------------------------------------------

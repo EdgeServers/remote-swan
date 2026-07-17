@@ -63,3 +63,6 @@ log_start=Started IPsec
 log_stop=Stopped IPsec
 log_restart=Restarted IPsec
 log_apply=Applied configuration
+
+stroke_echildren=This tunnel has $1 traffic selector pairs, but the legacy ipsec.conf format supports only one per connection. Saving would silently discard the others. Switch to the swanctl backend, or split $2 into separate tunnels.
+stroke_eauthrounds=This tunnel has $1 authentication rounds, but the legacy ipsec.conf format supports only two per side (leftauth and leftauth2). Saving would silently discard the rest of $2. Switch to the swanctl backend.
