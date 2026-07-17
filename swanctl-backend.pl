@@ -797,6 +797,173 @@ return 1;
 }
 
 # ---------------------------------------------------------------------------
+# Address pools
+#
+# A pool is a range of addresses handed to road-warrior clients. This is a swanctl-only
+# object: ipsec.conf has no pools section at all. Its rightsourceip= takes a subnet or
+# range INLINE on the conn, or %poolname referring to a pool defined somewhere else
+# entirely (the attr-sql plugin, via the `ipsec pool` command) -- there is no way to
+# define one in the file. So the stroke backend has no pools to manage, and the UI says
+# so rather than pretending.
+# ---------------------------------------------------------------------------
+
+# Attribute types swanctl.conf(5) names for pools.<name>.<attr>. Anything else is legal
+# too -- "<attr> can be a numerical identifier" -- so unknown attributes are preserved
+# rather than dropped.
+@pool_attr_types = qw(dns nbns dhcp netmask server subnet split_include split_exclude);
+
+# list_swanctl_pools()
+#   { 'name' => 'rw_pool', 'addrs' => '10.9.0.0/24',
+#     'attrs' => { 'dns' => '8.8.8.8, 8.8.4.4' },
+#     'raw' => <node>, 'file' => '..', 'idx' => n }
+sub list_swanctl_pools
+{
+my $tree = &get_swanctl_config();
+my @rv;
+foreach my $sec (&swanctl_sections($tree, 'pools')) {
+	foreach my $n (grep { $_->{'section'} } @{$sec->{'members'} || []}) {
+		my ($eff, $inh) = &swanctl_effective($tree, $n);
+		my %attrs;
+		foreach my $k (keys %$eff) {
+			next if ($k eq 'addrs');
+			$attrs{$k} = $eff->{$k};
+			}
+		push(@rv, { 'name' => $n->{'name'},
+			    'addrs' => $eff->{'addrs'},
+			    'attrs' => \%attrs,
+			    'inherited' => $inh,
+			    'raw' => $n,
+			    'file' => $n->{'file'},
+			    'idx' => scalar(@rv) });
+		}
+	}
+return @rv;
+}
+
+# get_swanctl_pool(name)
+sub get_swanctl_pool
+{
+my ($name) = @_;
+my ($p) = grep { $_->{'name'} eq $name } &list_swanctl_pools();
+return $p;
+}
+
+# save_swanctl_pool(&pool)
+sub save_swanctl_pool
+{
+my ($p) = @_;
+my $n = $p->{'raw'} || &error("save_swanctl_pool: no raw section");
+my $tree = &get_swanctl_config();
+my $fresh;
+foreach my $sec (&swanctl_sections($tree, 'pools')) {
+	($fresh) = grep { $_->{'name'} eq $n->{'name'} } @{$sec->{'members'} || []};
+	last if ($fresh);
+	}
+$fresh || &error($text{'pool_egone'});
+
+my @want = ( [ 'addrs', $p->{'addrs'} ] );
+foreach my $k (sort keys %{$p->{'attrs'} || {}}) {
+	push(@want, [ $k, $p->{'attrs'}->{$k} ]);
+	}
+# Remove attributes the pool no longer has, so clearing a field really clears it.
+# Only keys present in %attrs are considered: an attribute the caller never modelled
+# (a numeric one, say) is not in @want and so is never removed.
+my %keep = map { $_->[0] => 1 } @want;
+foreach my $m (@{$fresh->{'members'} || []}) {
+	next if ($m->{'section'} || !defined($m->{'name'}));
+	push(@want, [ $m->{'name'}, undef ]) if (!$keep{$m->{'name'}});
+	}
+
+my $changed = 0;
+foreach my $w (@want) {
+	my ($k, $v) = @$w;
+	$v = undef if (defined($v) && $v eq '');
+	my $node = &swanctl_walk($fresh, [ $k ]);
+	if (!defined($v)) {
+		if ($node && !$node->{'section'}) { &delete_node($node, $tree); $changed++; }
+		next;
+		}
+	if ($node && !$node->{'section'}) {
+		next if ($node->{'value'} eq $v);
+		$node->{'value'} = $v;
+		&save_node($node);
+		$changed++;
+		next;
+		}
+	my $new = { 'name' => $k, 'value' => $v, 'section' => 0, 'parent' => $fresh,
+		    'file' => $fresh->{'file'}, 'indent' => $fresh->{'indent'}."\t",
+		    'path' => [ @{$fresh->{'path'}}, $k ] };
+	&create_node($fresh, $new, $tree);
+	push(@{$fresh->{'members'}}, $new);
+	$changed++;
+	}
+return $changed ? 1 : 0;
+}
+
+# create_swanctl_pool(&pool)
+sub create_swanctl_pool
+{
+my ($p) = @_;
+my $file = &swanctl_addfile();
+my $dir = $file; $dir =~ s{/[^/]*$}{};
+-d $dir || &make_dir($dir, 0750);
+if (!-e $file) {
+	&open_lock_tempfile(my $fh, ">$file");
+	&print_tempfile($fh, "# Created by remotSwan\n");
+	&close_tempfile($fh);
+	}
+my $tree = &parse_swanctl($file);
+my ($sec) = &swanctl_sections($tree, 'pools');
+if (!$sec) {
+	my $lref = &read_file_lines($file);
+	push(@$lref, "pools {", "}");
+	&flush_file_lines($file);
+	$tree = &parse_swanctl($file);
+	($sec) = &swanctl_sections($tree, 'pools');
+	}
+# Rendered and spliced once, for the same reason create_swanctl_tunnel is.
+my @lines = ("\t".$p->{'name'}." {", "\t\taddrs = ".$p->{'addrs'});
+foreach my $k (sort keys %{$p->{'attrs'} || {}}) {
+	next if ($p->{'attrs'}->{$k} eq '');
+	push(@lines, "\t\t".$k." = ".$p->{'attrs'}->{$k});
+	}
+push(@lines, "\t}");
+my $lref = &read_file_lines($file);
+splice(@$lref, $sec->{'eline'}, 0, @lines);
+&flush_file_lines($file);
+return 1;
+}
+
+# delete_swanctl_pool(&pool)
+sub delete_swanctl_pool
+{
+my ($p) = @_;
+my $tree = &get_swanctl_config();
+my $fresh;
+foreach my $sec (&swanctl_sections($tree, 'pools')) {
+	($fresh) = grep { $_->{'name'} eq $p->{'name'} } @{$sec->{'members'} || []};
+	last if ($fresh);
+	}
+$fresh || &error($text{'pool_egone'});
+&delete_node($fresh, $tree);
+return 1;
+}
+
+# swanctl_pool_users(name)
+# Connections referencing this pool. Deleting a pool out from under a connection leaves
+# its clients with no address and charon gives no useful diagnostic, so the UI refuses
+# rather than letting it happen quietly.
+sub swanctl_pool_users
+{
+my ($name) = @_;
+my @rv;
+foreach my $t (&list_swanctl_tunnels()) {
+	push(@rv, $t->{'name'}) if (grep { $_ eq $name } @{$t->{'pools'} || []});
+	}
+return @rv;
+}
+
+# ---------------------------------------------------------------------------
 # Status / control
 # ---------------------------------------------------------------------------
 

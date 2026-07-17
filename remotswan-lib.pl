@@ -458,6 +458,102 @@ return "" if (!defined($v) || $v eq '');
 return "<tt>&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</tt>";
 }
 
+# ---------------------------------------------------------------------------
+# Address pools
+#
+# swanctl-only. ipsec.conf has no pools section: rightsourceip= takes a subnet or range
+# inline on the conn, or %poolname referring to a pool defined by the attr-sql plugin
+# rather than in the file. So there is nothing for the stroke backend to manage here, and
+# pools_supported() lets the UI say that instead of showing an empty list.
+# ---------------------------------------------------------------------------
+
+sub pools_supported
+{
+return (&detect_backend() || '') eq 'swanctl' ? 1 : 0;
+}
+
+sub list_pools
+{
+return ( ) if (!&pools_supported());
+&load_backend();
+return &list_swanctl_pools();
+}
+
+sub get_pool
+{
+my ($name) = @_;
+return undef if (!&pools_supported());
+&load_backend();
+return &get_swanctl_pool($name);
+}
+
+sub save_pool
+{
+my ($p) = @_;
+&pools_supported() || &error($text{'pool_ebackend'});
+&load_backend();
+return &save_swanctl_pool($p);
+}
+
+sub create_pool
+{
+my ($p) = @_;
+&pools_supported() || &error($text{'pool_ebackend'});
+&load_backend();
+return &create_swanctl_pool($p);
+}
+
+sub delete_pool
+{
+my ($p) = @_;
+&pools_supported() || &error($text{'pool_ebackend'});
+&load_backend();
+return &delete_swanctl_pool($p);
+}
+
+sub pool_users
+{
+my ($name) = @_;
+return ( ) if (!&pools_supported());
+&load_backend();
+return &swanctl_pool_users($name);
+}
+
+# validate_pool_addrs(str)
+# Error string, or undef.
+#
+# swanctl.conf(5): "Accepts a single CIDR subnet defining the pool to allocate addresses
+# from or an address range (<from>-<to>)". Two different forms -- validate_subnet only
+# knows the first, so a perfectly legal range would be rejected as a bad subnet.
+sub validate_pool_addrs
+{
+my ($s) = @_;
+$s =~ s/^\s+|\s+$//g;
+return $text{'pool_eaddrs'} if ($s eq '');
+if ($s =~ /^([^-]+)-(.+)$/) {
+	# from-to range. Both ends must be addresses, and of the same family.
+	my ($from, $to) = ($1, $2);
+	$from =~ s/\s+$//; $to =~ s/^\s+//;
+	my $f4 = &check_ipaddress($from); my $t4 = &check_ipaddress($to);
+	my $f6 = &check_ip6address($from); my $t6 = &check_ip6address($to);
+	return &text('pool_erange', &html_escape($s)) if (!($f4 && $t4) && !($f6 && $t6));
+	return undef;
+	}
+# otherwise a CIDR subnet, IPv4 or IPv6
+return &validate_subnet($s);
+}
+
+# valid_pool_name(name)
+sub valid_pool_name
+{
+my ($name) = @_;
+defined($name) && $name ne '' || &error($text{'pool_ename'});
+# Same character class the swanctl grammar allows for a section name, minus the
+# characters that would need quoting. The name is written straight into the config.
+$name =~ /^[A-Za-z0-9][A-Za-z0-9_.\-]*$/ || &error($text{'pool_ename'});
+return $name;
+}
+
 # valid_tunnel_name(name)
 # Returns the name if it is a tunnel that actually exists in the configuration, or errors.
 #

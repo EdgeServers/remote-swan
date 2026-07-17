@@ -1,0 +1,30 @@
+<header>Address pools</header>
+
+An address pool is a range of IP addresses handed to road-warrior clients when they
+connect, so each one gets an address on your network without you assigning it by hand.
+
+<h3>swanctl only</h3>
+
+Pools are a feature of the modern <tt>swanctl</tt> configuration. The legacy
+<tt>ipsec.conf</tt> format has no pools section: addresses are set directly on the tunnel
+with <tt>rightsourceip</tt>, and a named pool there refers to one held in an external
+database, which this module does not manage.
+
+<h3>Addresses</h3>
+
+Either a CIDR subnet (<tt>10.9.0.0/24</tt>) or a range (<tt>10.9.0.10-10.9.0.99</tt>).
+Pools must not overlap each other, and should not overlap the addresses already in use on
+your network &mdash; StrongSwan will hand out whatever you tell it to, and two hosts with
+the same address is not a problem it can detect for you.
+
+<h3>Attributes</h3>
+
+Everything else here is sent to the client when it connects: DNS servers, WINS servers,
+and the split-tunnelling lists that decide which traffic the client sends through the
+tunnel rather than out its own connection.
+
+<h3>Deleting a pool</h3>
+
+A pool still named by a tunnel cannot be deleted here. Removing it would leave that
+tunnel's clients with no address, and StrongSwan gives no useful diagnostic when that
+happens &mdash; the connection simply fails. Remove the pool from the tunnel first.

@@ -150,6 +150,10 @@ if ($backend) {
 	if ($access{'certs'}) {
 		push(@icons, [ "list_certs.cgi", $text{'index_certs'}, "images/certs.gif" ]);
 		}
+	# Only offered on swanctl -- ipsec.conf has no pools section to manage.
+	if ($access{'pools'} && &pools_supported()) {
+		push(@icons, [ "list_pools.cgi", $text{'index_pools'}, "images/pool.gif" ]);
+		}
 	if (@icons) {
 		print &ui_subheading($text{'index_options'});
 		print &ui_grid_table([ map { &ui_link($_->[0],
