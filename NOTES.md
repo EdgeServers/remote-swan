@@ -306,3 +306,45 @@ is circular. This is the first evidence that what remotSwan emits is what strong
 Note: charon displays IDs without the leading `@` (`hq.example.com`, not
 `@hq.example.com`). That is display normalisation -- `@` only means "this is an FQDN
 identity, do not resolve it" -- and the file still holds the `@` form. Not a fidelity bug.
+
+---
+
+## 8. Phase 9: a remotSwan config carried real encrypted traffic
+
+Two network namespaces, a veth pair, a real charon in each, and configuration written by
+remotSwan's own `create_swanctl_tunnel` / `create_swanctl_secret` -- not by hand.
+
+```
+moon: lo 10.1.0.1/24 -- veth 10.0.0.1  ==IKEv2==  10.0.0.2 veth -- lo 10.2.0.1/24 :sun
+```
+
+Result:
+
+```
+net-net: #1, ESTABLISHED, IKEv2, 7044f9f004cedb17_i* 89501adae560aae3_r
+  local  'moon.example.org' @ 10.0.0.1[4500]
+  remote 'sun.example.org' @ 10.0.0.2[4500]
+  AES_CBC-256/HMAC_SHA2_256_128/PRF_HMAC_SHA2_256/MODP_2048
+  net-net: #1, reqid 1, INSTALLED, TUNNEL, ESP:AES_CBC-256/HMAC_SHA2_256_128
+
+3 packets transmitted, 3 received, 0% packet loss
+anti-replay context: seq 0x0, oseq 0x3
+lifetime current:  252(bytes), 3(packets)
+```
+
+The ESP counters are the point. A successful ping only proves reachability; `oseq 0x3` and
+3 encrypted packets prove those packets went THROUGH the tunnel rather than around it. The
+test also asserts 10.2.0.1 is UNREACHABLE before the tunnel exists -- without that, the
+ping could have succeeded for the wrong reason and the whole test would be worthless.
+
+Two environment problems were solved without weakening anything:
+
+* **AppArmor** confines swanctl to `/etc/swanctl/**`. Instead of unloading the profile,
+  each namespace's config lives in `/etc/netns/<ns>/`, which `ip netns exec` bind-mounts
+  over `/etc` -- so the daemons read the real, permitted `/etc/swanctl` path.
+* **The vici socket is a filesystem path**, so two charons collide on `/run/charon.vici`
+  whatever their network namespace, and swanctl's profile permits that exact path only.
+  Each namespace gets a private tmpfs on `/run` inside the mount namespace `ip netns exec`
+  already creates.
+
+Run it with `sudo bash test/netns-tunnel.sh`; `... clean` tears everything down.

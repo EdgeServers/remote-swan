@@ -33,8 +33,7 @@
 # re-enter it later (nsenter into a sleeping pid) is fragile and needless.
 
 set -u
-set +m          # no job-control chatter: cleanup kills the holder shells by design,
-                # and "Killed" printed under the result reads like a real failure
+set +m          # see the disown below
 PSK="netnstestkey0123456789abcdefghij"
 D=/tmp/rswan-netns
 RC=0
@@ -125,6 +124,10 @@ ip netns exec sun unshare --mount --propagation private -- bash -c "
 	swanctl --load-all --noprompt >>$D/sun.load 2>&1 && echo READY >>$D/sun.log
 	sleep 120
 " >/dev/null 2>&1 &
+# disown it: cleanup kills this holder shell by design, and bash reports a
+# signal-killed background job even with job control off (set +m is not enough).
+# "Killed" printed under the result line reads like a real failure.
+disown 2>/dev/null || true
 
 for i in $(seq 80); do grep -q READY $D/sun.log 2>/dev/null && break; sleep 0.25; done
 if grep -q READY $D/sun.log 2>/dev/null; then
