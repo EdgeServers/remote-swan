@@ -149,7 +149,15 @@ while ($$pos < scalar(@$lref)) {
 					foreach (@{$node->{'members'}});
 				}
 			$node->{'eline'} = $startline;
-			if (!$closed) {
+			if ($closed) {
+				# Section opened AND closed on one line -- an inline-brace
+				# section. Flagged so the writer can expand it to multi-line
+				# before adding or editing members: those members share the
+				# physical line with the braces, and a line-based splice cannot
+				# touch one without destroying the other.
+				$node->{'inline'} = 1;
+				}
+			else {
 				# Opened inline but not closed -- the body continues on the
 				# following lines.
 				my $more = &sw_parse_block($lref, $pos, $file, $node,
@@ -318,6 +326,88 @@ if ($gp && defined($gp->{'indent'}) && defined($parent->{'indent'}) &&
 	return $parent->{'indent'}.$unit;
 	}
 return (defined($parent->{'indent'}) ? $parent->{'indent'} : "")."\t";
+}
+
+# sw_deinline(&section)
+# Rewrite every inline-brace section within this section's subtree (itself included) to
+# multi-line form, so the line-based writer can add and edit their members.
+#
+# An inline section -- "name { auth = psk }" all on one line -- puts its member on the
+# same physical line as the braces. save_node / create_node / delete_node splice whole
+# lines, so editing that member destroys the braces and adding one lands it outside them.
+# Expanding to
+#     name {
+#         auth = psk
+#     }
+# first makes every member its own line, and the normal splice logic just works.
+#
+# Fixpoint: expand one section, re-parse (so line numbers are fresh), repeat. This
+# naturally handles the rare nested case "a { b { c = d } }", where expanding the outer
+# exposes an inner inline that the next pass picks up. Returns 1 if anything was expanded.
+#
+# Only ever called when a real change is about to be written (see the swanctl save
+# functions), so a no-op save never reformats a file.
+sub sw_deinline
+{
+my ($sect) = @_;
+my @path = @{$sect->{'path'}};
+my $file = $sect->{'file'};
+my $changed = 0;
+for (my $guard = 0; $guard < 1000; $guard++) {
+	my $tree = &parse_swanctl($file);
+	my $s = &find_node($tree, @path);
+	last if (!$s);
+	my $n = &sw_first_inline([ $s ]);
+	last if (!$n);
+	&sw_expand_one($n);
+	$changed = 1;
+	}
+return $changed;
+}
+
+# sw_first_inline(&nodes)
+# Depth-first, the first inline section in the forest, or undef.
+sub sw_first_inline
+{
+my ($nodes) = @_;
+foreach my $n (@$nodes) {
+	next if (!$n->{'section'});
+	return $n if ($n->{'inline'});
+	my $d = &sw_first_inline($n->{'members'});
+	return $d if ($d);
+	}
+return undef;
+}
+
+# sw_expand_one(&node)
+# Rewrite one inline section's single line into header / body / close, preserving indent,
+# any ": references", and the file's own indent unit.
+sub sw_expand_one
+{
+my ($n) = @_;
+my $lref = &read_file_lines($n->{'file'});
+my $line = $lref->[$n->{'line'}];
+# indent | header (name, maybe ": refs") | inner body | close
+$line =~ /^(\s*)(\S.*?)\s*\{\s*(.*?)\s*\}\s*$/ or return 0;
+my ($ind, $head, $inner) = ($1, $2, $3);
+
+# Members sit one indent unit deeper than the header. Infer the unit from how this
+# section is itself indented relative to its parent, so the expansion matches the file's
+# existing style (tabs vs spaces) rather than guessing.
+my $pind = $n->{'parent'} ? ($n->{'parent'}->{'indent'} // '') : '';
+my $unit = (length($ind) > length($pind) && index($ind, $pind) == 0)
+	     ? substr($ind, length($pind)) : "\t";
+
+my @out = ($ind.$head." {");
+# The inner body is at most one setting or one nested section (a value runs to newline,
+# so two settings cannot share a line). A nested inline stays inline on its own line and
+# the fixpoint loop expands it next pass.
+push(@out, $ind.$unit.$inner) if ($inner =~ /\S/);
+push(@out, $ind."}");
+
+splice(@$lref, $n->{'line'}, 1, @out);
+&flush_file_lines($n->{'file'});
+return 1;
 }
 
 # create_node(&parent, &node, &root)

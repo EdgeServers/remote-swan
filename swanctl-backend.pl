@@ -451,6 +451,29 @@ return $cur;
 }
 
 # save_swanctl_tunnel(&tunnel)
+# sw_any_change(&pairs, &oldv)
+# True if the desired settings (canonical_to_swanctl output) differ in any way from what
+# is on disk (%oldv keyed by \0-joined path). Used to decide whether to expand inline
+# sections -- we only reformat when there is a real change to write.
+sub sw_any_change
+{
+my ($new, $oldv) = @_;
+foreach my $e (@$new) {
+	my ($path, $nv) = @$e;
+	my $k = join("\0", @$path);
+	my $ov = $oldv->{$k};
+	# Normalise BOTH sides empty->undef. swanctl_to_canonical coerces some unset fields
+	# (dpd_action) to '', so %oldv can hold '' where the desired state holds undef; the
+	# two mean the same thing (not set), and treating them as different would trigger a
+	# needless inline-expansion reformat on a no-op save.
+	$nv = undef if (defined($nv) && $nv eq '');
+	$ov = undef if (defined($ov) && $ov eq '');
+	next if (!defined($nv) && !defined($ov));
+	return 1 if (!defined($nv) || !defined($ov) || $nv ne $ov);
+	}
+return 0;
+}
+
 sub save_swanctl_tunnel
 {
 my ($t) = @_;
@@ -465,6 +488,18 @@ my $cur = &swanctl_to_canonical($tree, $fresh);
 my $new = &canonical_to_swanctl($t);
 my $old = &canonical_to_swanctl($cur);
 my %oldv = map { join("\0", @{$_->[0]}) => $_->[1] } @$old;
+
+# If a real change is pending AND this connection has any inline-brace section, expand
+# those to multi-line first -- otherwise editing or adding a member of an inline section
+# would splice through its braces. Done only when something actually changes, so a no-op
+# save still leaves the file byte-identical.
+if (&sw_any_change($new, \%oldv) && &sw_deinline($fresh)) {
+	$tree = &get_swanctl_config();
+	$fresh = &swanctl_find_conn($tree, $conn->{'name'}) || $conn;
+	$cur = &swanctl_to_canonical($tree, $fresh);
+	$old = &canonical_to_swanctl($cur);
+	%oldv = map { join("\0", @{$_->[0]}) => $_->[1] } @$old;
+	}
 
 my ($eff) = &swanctl_effective($tree, $fresh);
 my $changed = 0;
@@ -689,6 +724,16 @@ foreach my $sec (&swanctl_sections($tree, 'secrets')) {
 	}
 $fresh ||= $n;
 
+# Expand an inline-brace secret section ("ike-1 { secret = x }") before editing its
+# members. sw_deinline is a no-op when nothing is inline, which is the usual case.
+if (&sw_deinline($fresh)) {
+	$tree = &get_swanctl_config();
+	foreach my $sec (&swanctl_sections($tree, 'secrets')) {
+		my ($f) = grep { $_->{'name'} eq $n->{'name'} } @{$sec->{'members'} || []};
+		$fresh = $f, last if ($f);
+		}
+	}
+
 my @want = ( [ 'secret', $s->{'secret'} ], [ 'file', $s->{'file'} ] );
 my @ids = @{$s->{'ids'} || []};
 if (@ids == 1) {
@@ -866,6 +911,15 @@ foreach my $sec (&swanctl_sections($tree, 'pools')) {
 	last if ($fresh);
 	}
 $fresh || &error($text{'pool_egone'});
+
+# Expand an inline-brace pool section before editing its members (no-op when not inline).
+if (&sw_deinline($fresh)) {
+	$tree = &get_swanctl_config();
+	foreach my $sec (&swanctl_sections($tree, 'pools')) {
+		my ($f) = grep { $_->{'name'} eq $n->{'name'} } @{$sec->{'members'} || []};
+		$fresh = $f, last if ($f);
+		}
+	}
 
 my @want = ( [ 'addrs', $p->{'addrs'} ] );
 foreach my $k (sort keys %{$p->{'attrs'} || {}}) {
