@@ -2,9 +2,9 @@
 
 Most site-to-site VPNs start as a form. The other organisation sends a filled-in sheet of
 tunnel properties &mdash; Phase 1, Phase 2, encryption domains &mdash; and your job is to
-turn it into a working configuration. The vocabulary on those forms comes from IKEv1 and
-from firewall vendors, and does not line up with StrongSwan's. This page maps one to the
-other.
+turn it into a working configuration. The editor's tabs are named to match &mdash;
+<b>Phase 1 (IKE)</b> and <b>Phase 2 (IPsec)</b> &mdash; and every field carries a ? tooltip
+naming the form row it maps to. This page is the long-form version of the same mapping.
 
 The examples use documentation addresses. Substitute your own.
 
@@ -42,31 +42,31 @@ Say the form arrives looking like this, and you are the <b>Partner</b> column:
 <table border=1 cellpadding=4>
 <tr><th>Form row</th><th>Where it goes in this module</th></tr>
 <tr><td>Authentication Method: Pre-shared</td>
-    <td><b>Local</b> and <b>Remote</b> tabs &rarr; Authentication method = <i>Pre-shared key</i></td></tr>
+    <td><b>Phase 1 (IKE)</b> &rarr; Local and Remote sections &rarr; Authentication method = <i>Pre-shared key</i></td></tr>
 <tr><td>Encryption Scheme: IKEv2</td>
     <td><b>General</b> &rarr; IKE version = <i>IKEv2</i></td></tr>
 <tr><td>Phase 1 DH Group / Encryption / Hashing</td>
-    <td><b>Crypto</b> &rarr; IKE proposals (one string &mdash; see below)</td></tr>
+    <td><b>Phase 1 (IKE)</b> &rarr; IKE proposals (one string &mdash; see below)</td></tr>
 <tr><td>Main or Aggressive Mode</td>
     <td><b>Nowhere.</b> See the traps below.</td></tr>
 <tr><td>Phase 1 Lifetime</td>
-    <td><b>Crypto</b> &rarr; Rekey IKE SA after</td></tr>
+    <td><b>Phase 1 (IKE)</b> &rarr; Rekey IKE SA after</td></tr>
 <tr><td>Phase 2 Encryption / Authentication</td>
-    <td><b>Crypto</b> &rarr; ESP proposals</td></tr>
+    <td><b>Phase 2 (IPsec)</b> &rarr; ESP proposals</td></tr>
 <tr><td>Perfect Forward Secrecy</td>
-    <td><b>Crypto</b> &rarr; ESP proposals &mdash; by what you leave <i>out</i></td></tr>
+    <td><b>Phase 2 (IPsec)</b> &rarr; ESP proposals &mdash; by what you leave <i>out</i></td></tr>
 <tr><td>Phase 2 Lifetime</td>
-    <td><b>Crypto</b> &rarr; Rekey IPsec SA after</td></tr>
+    <td><b>Phase 2 (IPsec)</b> &rarr; Rekey IPsec SA after</td></tr>
 <tr><td>Encapsulation: ESP</td>
     <td><b>Nowhere.</b> StrongSwan uses ESP unless told otherwise.</td></tr>
 <tr><td>Your VPN Peer IP</td>
-    <td><b>Local</b> &rarr; Endpoint address</td></tr>
+    <td><b>Phase 1 (IKE)</b> &rarr; Local &rarr; Endpoint address</td></tr>
 <tr><td>Their VPN Peer IP</td>
-    <td><b>Remote</b> &rarr; Endpoint address</td></tr>
+    <td><b>Phase 1 (IKE)</b> &rarr; Remote &rarr; Endpoint address</td></tr>
 <tr><td>Your Encryption Domain</td>
-    <td><b>Local</b> &rarr; Local networks</td></tr>
+    <td><b>Phase 2 (IPsec)</b> &rarr; Local networks</td></tr>
 <tr><td>Their Encryption Domain</td>
-    <td><b>Remote</b> &rarr; Remote networks</td></tr>
+    <td><b>Phase 2 (IPsec)</b> &rarr; Remote networks</td></tr>
 <tr><td>Pre-shared Secret</td>
     <td><b>Secrets and keys</b> &rarr; Add a pre-shared key</td></tr>
 </table>
