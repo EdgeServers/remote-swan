@@ -1,0 +1,568 @@
+# swanctl-backend.pl
+# Modern backend: /etc/swanctl/swanctl.conf (+ conf.d/*.conf), driven by `swanctl`.
+#
+# Syntax lives in swanctl-parse-lib.pl; this file only maps the parse tree to and from the
+# canonical model, and talks to the daemon.
+#
+# Two structural differences from stroke shape the whole file:
+#
+#   * A connection may have N children (traffic-selector pairs); ipsec.conf allows one.
+#   * A side may have N authentication rounds, spelled as sections named local<suffix> /
+#     remote<suffix> with an ARBITRARY suffix (swanctl.conf(5): "connections.<conn>.
+#     local<suffix> -- Section for a local authentication round. Multiple rounds may be
+#     defined to use IKEv2 RFC 4739 Multiple Authentication or IKEv1 XAuth"). ipsec.conf
+#     has exactly two slots. The canonical model uses lists for both, so this backend is
+#     lossless and the stroke writer is the one that has to refuse.
+
+# get_swanctl_config()
+# Parses swanctl.conf and everything it includes.
+sub get_swanctl_config
+{
+return &parse_swanctl($config{'swanctl_conf'});
+}
+
+# swanctl_sections(&nodes, name)
+# All top-level sections with the given name, looking THROUGH include directives.
+#
+# strongswan.conf(5): "Sections loaded from included files extend previously loaded
+# sections" and "settings are added relative to the section the include statement is in".
+# So a `connections {}` in conf.d/foo.conf is part of the same logical connections
+# section as the one in swanctl.conf -- but the parse tree keeps them separate, because
+# each node has to remember the file and line it came from for the writer. Hence this
+# merged view for reading.
+sub swanctl_sections
+{
+my ($nodes, $name) = @_;
+my @rv;
+foreach my $n (@$nodes) {
+	if ($n->{'type'} eq 'include') {
+		push(@rv, &swanctl_sections($n->{'included'}, $name));
+		}
+	elsif ($n->{'section'} && $n->{'name'} eq $name) {
+		push(@rv, $n);
+		}
+	}
+return @rv;
+}
+
+# swanctl_conns(&tree)
+# Every connection node, across swanctl.conf and its includes.
+sub swanctl_conns
+{
+my ($tree) = @_;
+my @rv;
+foreach my $c (&swanctl_sections($tree, 'connections')) {
+	push(@rv, grep { $_->{'section'} } @{$c->{'members'}});
+	}
+return @rv;
+}
+
+# swanctl_find_conn(&tree, name)
+sub swanctl_find_conn
+{
+my ($tree, $name) = @_;
+my ($c) = grep { $_->{'name'} eq $name } &swanctl_conns($tree);
+return $c;
+}
+
+# swanctl_setting(&node, key)
+# Value of an immediate child setting, or undef.
+sub swanctl_setting
+{
+my ($node, $key) = @_;
+foreach my $m (@{$node->{'members'} || []}) {
+	next if ($m->{'section'});
+	return $m->{'value'} if (defined($m->{'name'}) && $m->{'name'} eq $key);
+	}
+return undef;
+}
+
+# swanctl_subsection(&node, name)
+sub swanctl_subsection
+{
+my ($node, $name) = @_;
+foreach my $m (@{$node->{'members'} || []}) {
+	return $m if ($m->{'section'} && defined($m->{'name'}) && $m->{'name'} eq $name);
+	}
+return undef;
+}
+
+# swanctl_auth_sections(&conn, side)
+# The ordered authentication-round sections for one side.
+#
+# Order is load-bearing: swanctl.conf(5) says rounds are enumerated in the order they are
+# defined, and it matters when `round` is not set. Sort so a bare 'local' comes first,
+# then -1, -2, ... numerically -- 'local-10' must not sort before 'local-2'.
+sub swanctl_auth_sections
+{
+my ($conn, $side) = @_;
+my @s = grep { $_->{'section'} && $_->{'name'} =~ /^\Q$side\E(-.*)?$/ }
+	     @{$conn->{'members'} || []};
+return sort { my ($x) = $a->{'name'} =~ /-(.*)$/; my ($y) = $b->{'name'} =~ /-(.*)$/;
+	      $x = '' if (!defined($x)); $y = '' if (!defined($y));
+	      ($x =~ /^\d+$/ && $y =~ /^\d+$/) ? $x <=> $y : $x cmp $y } @s;
+}
+
+# swanctl_refs(&tree, &node)
+# Resolves a section's ':' references into an ordered list of nodes it inherits from.
+#
+# strongswan.conf(5): "section := name : references { settings }", references are absolute
+# names ("connections.conn-a"), inheritance is transitive, and values may be overridden.
+# Evaluation is dynamic at runtime, so a reference may point forward or into another
+# included file -- which is exactly why the parser records refs verbatim and resolution
+# happens here, at read time, rather than being baked into the parse.
+sub swanctl_resolve_ref
+{
+my ($tree, $absname) = @_;
+my @path = split(/\./, $absname);
+# References are absolute names rooted at the top level.
+my $cur = [ map { $_->{'type'} eq 'include' ? @{$_->{'included'}} : ($_) } @$tree ];
+my $found;
+foreach my $p (@path) {
+	$found = undef;
+	foreach my $n (@$cur) {
+		if ($n->{'section'} && defined($n->{'name'}) && $n->{'name'} eq $p) {
+			$found = $n; last;
+			}
+		}
+	return undef if (!$found);
+	$cur = [ map { $_->{'type'} eq 'include' ? @{$_->{'included'}} : ($_) }
+		     @{$found->{'members'} || []} ];
+	}
+return $found;
+}
+
+# swanctl_effective(&tree, &node, [&seen], [depth])
+# ( \%settings, \%inherited ) for one section, applying ':' references.
+# %inherited maps key => the reference it came from.
+sub swanctl_effective
+{
+my ($tree, $node, $seen, $depth) = @_;
+$seen ||= { };
+$depth ||= 0;
+my (%eff, %inh);
+my $id = $node->{'file'}.":".$node->{'line'};
+return (\%eff, \%inh) if ($seen->{$id}++ || $depth > 10);
+
+# Referenced sections are applied left to right, then the section's own settings win.
+foreach my $r (@{$node->{'refs'} || []}) {
+	my $src = &swanctl_resolve_ref($tree, $r) || next;
+	my ($se) = &swanctl_effective($tree, $src, $seen, $depth+1);
+	foreach my $k (keys %$se) { $eff{$k} = $se->{$k}; $inh{$k} = $r; }
+	}
+foreach my $m (@{$node->{'members'} || []}) {
+	next if ($m->{'section'} || !defined($m->{'name'}));
+	$eff{$m->{'name'}} = $m->{'value'};
+	delete $inh{$m->{'name'}};
+	}
+return (\%eff, \%inh);
+}
+
+# Settings the canonical model understands, per section type. Anything else is preserved
+# verbatim in the 'unknown' bucket and never touched.
+@swanctl_known_conn = qw(local_addrs remote_addrs local_port remote_port version
+			 proposals rekey_time reauth_time over_time rand_time
+			 dpd_delay dpd_timeout mobike encap pools vips
+			 send_certreq send_cert unique keyingtries aggressive
+			 fragmentation childless if_id_in if_id_out);
+@swanctl_known_child = qw(local_ts remote_ts mode esp_proposals start_action
+			  close_action dpd_action rekey_time life_time rand_time
+			  updown hostaccess priority interface set_mark_in set_mark_out);
+@swanctl_known_auth = qw(auth id eap_id aaa_id xauth_id certs cacerts pubkeys
+			 revocation round groups);
+
+# swanctl_auth_round(&tree, &sect)
+sub swanctl_auth_round
+{
+my ($tree, $sect) = @_;
+my ($eff) = &swanctl_effective($tree, $sect);
+return { 'auth' => lc($eff->{'auth'} || ''),
+	 'id' => $eff->{'id'},
+	 'eap_id' => $eff->{'eap_id'},
+	 'certs' => [ grep { $_ ne '' } split(/\s*,\s*/, $eff->{'certs'} || '') ],
+	 'cacerts' => [ grep { $_ ne '' } split(/\s*,\s*/, $eff->{'cacerts'} || '') ],
+	 'raw' => $sect };
+}
+
+# swanctl_to_canonical(&tree, &conn)
+sub swanctl_to_canonical
+{
+my ($tree, $conn) = @_;
+my ($eff, $inh) = &swanctl_effective($tree, $conn);
+
+my $t = { 'name' => $conn->{'name'},
+	  'backend' => 'swanctl',
+	  'raw' => $conn,
+	  'file' => $conn->{'file'},
+	  'inherited' => $inh,
+	  'unknown' => { },
+	  'refs' => $conn->{'refs'} };
+
+foreach my $k (keys %$eff) {
+	$t->{'unknown'}->{$k} = $eff->{$k}
+		if (!grep { $_ eq $k } @swanctl_known_conn);
+	}
+
+my $ra = $eff->{'remote_addrs'};
+# swanctl defaults remote_addrs to %any when absent, which is precisely the road-warrior
+# shape -- unlike ipsec.conf, where right= must be given explicitly.
+$t->{'kind'} = (!defined($ra) || $ra eq '' || $ra =~ /^%any$/i ||
+		($eff->{'pools'} || '') ne '') ? 'roadwarrior' : 'site';
+
+my $v = $eff->{'version'};
+$t->{'version'} = !defined($v) || $v eq '' || $v eq '0' ? 0 : $v;
+
+foreach my $pair ([ 'local', 'local' ], [ 'remote', 'remote' ]) {
+	my ($ck, $side) = @$pair;
+	my @rounds = map { &swanctl_auth_round($tree, $_) }
+			 &swanctl_auth_sections($conn, $side);
+	$t->{$ck} = { 'addrs' => $eff->{$side.'_addrs'},
+		      'sourceip' => undef,
+		      'auths' => \@rounds };
+	}
+$t->{'local'}->{'sourceip'} = $eff->{'vips'};
+
+my @children;
+my $ch = &swanctl_subsection($conn, 'children');
+foreach my $c (grep { $_->{'section'} } @{$ch->{'members'} || []}) {
+	my ($ce) = &swanctl_effective($tree, $c);
+	my ($esp, $strict) = &swanctl_split_props($ce->{'esp_proposals'});
+	my %unk;
+	foreach my $k (keys %$ce) {
+		$unk{$k} = $ce->{$k} if (!grep { $_ eq $k } @swanctl_known_child);
+		}
+	push(@children, {
+		'name' => $c->{'name'},
+		'local_ts'  => [ grep { $_ ne '' } split(/\s*,\s*/, $ce->{'local_ts'} || '') ],
+		'remote_ts' => [ grep { $_ ne '' } split(/\s*,\s*/, $ce->{'remote_ts'} || '') ],
+		'mode' => lc($ce->{'mode'} || 'tunnel'),
+		'esp_proposals' => $esp,
+		'strict' => $strict,
+		'start_action' => lc($ce->{'start_action'} || 'none'),
+		'dpd_action' => lc($ce->{'dpd_action'} || ''),
+		'rekey_time' => $ce->{'rekey_time'},
+		'life_time' => $ce->{'life_time'},
+		'unknown' => \%unk,
+		'raw' => $c });
+	}
+$t->{'children'} = \@children;
+
+my ($ike, $ike_strict) = &swanctl_split_props($eff->{'proposals'});
+$t->{'proposals'} = $ike;
+$t->{'ike_strict'} = $ike_strict;
+
+# Lifetimes are already in swanctl semantics here -- rekey_time is the soft rekey point,
+# life_time the hard limit. No conversion, and deliberately no normalising of "4h" to
+# 14400: that would produce a spurious diff on every save.
+$t->{'rekey_time'} = $eff->{'rekey_time'};
+$t->{'life_time'} = $eff->{'over_time'};
+$t->{'rand_time'} = $eff->{'rand_time'};
+$t->{'child_rekey_time'} = $children[0] ? $children[0]->{'rekey_time'} : undef;
+$t->{'child_life_time'} = $children[0] ? $children[0]->{'life_time'} : undef;
+
+$t->{'dpd_delay'} = $eff->{'dpd_delay'};
+$t->{'dpd_timeout'} = $eff->{'dpd_timeout'};
+$t->{'mobike'} = &swanctl_bool($eff->{'mobike'});
+$t->{'encap'} = &swanctl_bool($eff->{'encap'});
+$t->{'pools'} = [ grep { $_ ne '' } split(/\s*,\s*/, $eff->{'pools'} || '') ];
+$t->{'vips'} = [ grep { $_ ne '' } split(/\s*,\s*/, $eff->{'vips'} || '') ];
+
+return $t;
+}
+
+# swanctl_split_props(str)
+# swanctl proposals are strict by default; appending 'default' makes them permissive.
+# stroke inverts this with a trailing '!' meaning strict. The canonical model carries a
+# 'strict' boolean and each writer emits its own idiom.
+sub swanctl_split_props
+{
+my ($s) = @_;
+return ([ ], 1) if (!defined($s) || $s eq '');
+my @p = grep { $_ ne '' } split(/\s*,\s*/, $s);
+my $strict = 1;
+@p = grep { my $keep = lc($_) ne 'default'; $strict = 0 if (!$keep); $keep } @p;
+return (\@p, $strict);
+}
+
+sub swanctl_bool
+{
+my ($v) = @_;
+return undef if (!defined($v) || $v eq '');
+return $v =~ /^(yes|1|true)$/i ? 1 : 0;
+}
+
+# list_swanctl_tunnels()
+sub list_swanctl_tunnels
+{
+my $tree = &get_swanctl_config();
+return map { &swanctl_to_canonical($tree, $_) } &swanctl_conns($tree);
+}
+
+# ---------------------------------------------------------------------------
+# Write path
+#
+# Same rule as the stroke backend: splice only the settings the UI owns, diff
+# SEMANTICALLY so a field whose meaning is unchanged is never touched, and never
+# regenerate a file.
+# ---------------------------------------------------------------------------
+
+# canonical_to_swanctl(&tunnel)
+# Returns [ [ \@relpath, value ], ... ] describing the settings this tunnel owns,
+# relative to its connections.<conn> section. An undef value means "remove".
+sub canonical_to_swanctl
+{
+my ($t) = @_;
+my @rv;
+push(@rv, [ [ 'version' ], $t->{'version'} ? $t->{'version'} : undef ]);
+push(@rv, [ [ 'local_addrs' ], $t->{'local'}->{'addrs'} ]);
+push(@rv, [ [ 'remote_addrs' ], $t->{'remote'}->{'addrs'} ]);
+push(@rv, [ [ 'proposals' ], @{$t->{'proposals'}||[]}
+	      ? join(",", @{$t->{'proposals'}}).($t->{'ike_strict'} ? "" : ",default")
+	      : undef ]);
+push(@rv, [ [ 'rekey_time' ], $t->{'rekey_time'} ]);
+push(@rv, [ [ 'over_time' ], $t->{'life_time'} ]);
+push(@rv, [ [ 'rand_time' ], $t->{'rand_time'} ]);
+push(@rv, [ [ 'dpd_delay' ], $t->{'dpd_delay'} ]);
+push(@rv, [ [ 'dpd_timeout' ], $t->{'dpd_timeout'} ]);
+push(@rv, [ [ 'mobike' ], defined($t->{'mobike'}) ? ($t->{'mobike'}?'yes':'no') : undef ]);
+push(@rv, [ [ 'encap' ], defined($t->{'encap'}) ? ($t->{'encap'}?'yes':'no') : undef ]);
+push(@rv, [ [ 'pools' ], @{$t->{'pools'}||[]} ? join(",", @{$t->{'pools'}}) : undef ]);
+push(@rv, [ [ 'vips' ], @{$t->{'vips'}||[]} ? join(",", @{$t->{'vips'}}) : undef ]);
+
+# Auth rounds. A single round is spelled 'local'; multiple become local-1, local-2, ...
+foreach my $side ('local', 'remote') {
+	my @a = @{$t->{$side}->{'auths'} || []};
+	for (my $i = 0; $i < @a; $i++) {
+		my $sect = @a == 1 ? $side : $side."-".($i+1);
+		my $r = $a[$i];
+		push(@rv, [ [ $sect, 'auth' ], $r->{'auth'} ]);
+		push(@rv, [ [ $sect, 'id' ], $r->{'id'} ]);
+		push(@rv, [ [ $sect, 'eap_id' ], $r->{'eap_id'} ]);
+		push(@rv, [ [ $sect, 'certs' ], @{$r->{'certs'}||[]}
+			      ? join(",", @{$r->{'certs'}}) : undef ]);
+		push(@rv, [ [ $sect, 'cacerts' ], @{$r->{'cacerts'}||[]}
+			      ? join(",", @{$r->{'cacerts'}}) : undef ]);
+		}
+	}
+
+foreach my $c (@{$t->{'children'} || []}) {
+	my $n = $c->{'name'} || $t->{'name'};
+	push(@rv, [ [ 'children', $n, 'local_ts' ], @{$c->{'local_ts'}||[]}
+		      ? join(",", @{$c->{'local_ts'}}) : undef ]);
+	push(@rv, [ [ 'children', $n, 'remote_ts' ], @{$c->{'remote_ts'}||[]}
+		      ? join(",", @{$c->{'remote_ts'}}) : undef ]);
+	push(@rv, [ [ 'children', $n, 'mode' ],
+		    $c->{'mode'} && $c->{'mode'} ne 'tunnel' ? $c->{'mode'} : undef ]);
+	push(@rv, [ [ 'children', $n, 'esp_proposals' ], @{$c->{'esp_proposals'}||[]}
+		      ? join(",", @{$c->{'esp_proposals'}}).($c->{'strict'} ? "" : ",default")
+		      : undef ]);
+	push(@rv, [ [ 'children', $n, 'start_action' ],
+		    $c->{'start_action'} && $c->{'start_action'} ne 'none'
+		      ? $c->{'start_action'} : undef ]);
+	push(@rv, [ [ 'children', $n, 'dpd_action' ], $c->{'dpd_action'} ]);
+	push(@rv, [ [ 'children', $n, 'rekey_time' ], $c->{'rekey_time'} ]);
+	push(@rv, [ [ 'children', $n, 'life_time' ], $c->{'life_time'} ]);
+	}
+return \@rv;
+}
+
+# swanctl_walk(&conn, &relpath)
+# Finds the node at a path relative to a connection section, or undef.
+sub swanctl_walk
+{
+my ($conn, $path) = @_;
+my $cur = $conn;
+foreach my $p (@$path) {
+	my $next;
+	foreach my $m (@{$cur->{'members'} || []}) {
+		if (defined($m->{'name'}) && $m->{'name'} eq $p) { $next = $m; last; }
+		}
+	return undef if (!$next);
+	$cur = $next;
+	}
+return $cur;
+}
+
+# save_swanctl_tunnel(&tunnel)
+sub save_swanctl_tunnel
+{
+my ($t) = @_;
+my $conn = $t->{'raw'} || &error("save_swanctl_tunnel: no raw section");
+my $tree = &get_swanctl_config();
+my $fresh = &swanctl_find_conn($tree, $conn->{'name'}) || $conn;
+
+# Semantic diff, exactly as on the stroke side: render the CURRENT file through the
+# same canonical->settings function as the desired state and compare. A setting whose
+# meaning is unchanged is never touched, whatever spelled it.
+my $cur = &swanctl_to_canonical($tree, $fresh);
+my $new = &canonical_to_swanctl($t);
+my $old = &canonical_to_swanctl($cur);
+my %oldv = map { join("\0", @{$_->[0]}) => $_->[1] } @$old;
+
+my ($eff) = &swanctl_effective($tree, $fresh);
+my $changed = 0;
+
+foreach my $e (@$new) {
+	my ($path, $nv) = @$e;
+	my $key = join("\0", @$path);
+	my $ov = $oldv{$key};
+	$nv = undef if (defined($nv) && $nv eq '');
+	next if (!defined($nv) && !defined($ov));
+	next if (defined($nv) && defined($ov) && $nv eq $ov);
+
+	my $node = &swanctl_walk($fresh, $path);
+	if (!defined($nv)) {
+		# Only remove what this connection actually owns. If the value came from a
+		# ':' reference there is nothing here to delete.
+		if ($node && !$node->{'section'}) {
+			&delete_node($node, $tree);
+			$changed++;
+			}
+		next;
+		}
+	if ($node && !$node->{'section'}) {
+		$node->{'value'} = $nv;
+		&save_node($node);
+		$changed++;
+		next;
+		}
+	# Missing: create it, making any intermediate sections first.
+	my $parent = $fresh;
+	my @p = @$path;
+	my $leaf = pop(@p);
+	foreach my $p (@p) {
+		my $n = &swanctl_walk($parent, [ $p ]);
+		if (!$n) {
+			$n = { 'name' => $p, 'value' => '', 'section' => 1,
+			       'members' => [ ], 'parent' => $parent,
+			       'file' => $parent->{'file'},
+			       'indent' => $parent->{'indent'}."\t",
+			       'path' => [ @{$parent->{'path'}}, $p ] };
+			&create_node($parent, $n, $tree);
+			push(@{$parent->{'members'}}, $n);
+			}
+		$parent = $n;
+		}
+	my $n = { 'name' => $leaf, 'value' => $nv, 'section' => 0,
+		  'parent' => $parent, 'file' => $parent->{'file'},
+		  'indent' => $parent->{'indent'}."\t",
+		  'path' => [ @{$parent->{'path'}}, $leaf ] };
+	&create_node($parent, $n, $tree);
+	push(@{$parent->{'members'}}, $n);
+	$changed++;
+	}
+return $changed ? 1 : 0;
+}
+
+# create_swanctl_tunnel(&tunnel)
+# New connections land in the module's add-file (conf.d/remotswan.conf by default) rather
+# than swanctl.conf. The shipped swanctl.conf is 569 lines of which one is live --
+# `include conf.d/*.conf` -- so conf.d is where the packaging intends config to go.
+sub create_swanctl_tunnel
+{
+my ($t) = @_;
+my $file = $config{'swanctl_addfile'} || $config{'swanctl_conf'};
+my $dir = $file; $dir =~ s{/[^/]*$}{};
+-d $dir || &make_dir($dir, 0750);
+if (!-e $file) {
+	&open_lock_tempfile(my $fh, ">$file");
+	&print_tempfile($fh, "# Created by remotSwan\nconnections {\n}\n");
+	&close_tempfile($fh);
+	&set_ownership_permissions(0, 0, 0640, $file);
+	}
+my $tree = &parse_swanctl($file);
+my ($conns) = &swanctl_sections($tree, 'connections');
+if (!$conns) {
+	my $lref = &read_file_lines($file);
+	push(@$lref, "connections {", "}");
+	&flush_file_lines($file);
+	$tree = &parse_swanctl($file);
+	($conns) = &swanctl_sections($tree, 'connections');
+	}
+my $node = { 'name' => $t->{'name'}, 'value' => '', 'section' => 1,
+	     'members' => [ ], 'parent' => $conns, 'file' => $file,
+	     'indent' => "\t", 'path' => [ 'connections', $t->{'name'} ] };
+&create_node($conns, $node, $tree);
+push(@{$conns->{'members'}}, $node);
+
+# Re-parse so the new section carries real line numbers, then let the normal save path
+# fill it in -- rather than duplicating the whole settings-emitting logic here.
+$tree = &parse_swanctl($file);
+my $fresh = &swanctl_find_conn($tree, $t->{'name'}) || &error("failed to create conn");
+$t->{'raw'} = $fresh;
+$t->{'file'} = $file;
+&save_swanctl_tunnel($t);
+return 1;
+}
+
+# delete_swanctl_tunnel(&tunnel)
+sub delete_swanctl_tunnel
+{
+my ($t) = @_;
+my $conn = $t->{'raw'} || &error("delete_swanctl_tunnel: no raw section");
+my $tree = &get_swanctl_config();
+my $fresh = &swanctl_find_conn($tree, $conn->{'name'}) || $conn;
+&delete_node($fresh, $tree);
+return 1;
+}
+
+# ---------------------------------------------------------------------------
+# Status / control
+# ---------------------------------------------------------------------------
+
+# swanctl_is_running()
+# The unit being active is not enough: charon can be up with a wedged vici socket, in
+# which case every swanctl call fails and the UI would show a live daemon with no SAs.
+sub swanctl_is_running
+{
+my $u = &find_unit_by_kind('swanctl');
+return 0 if (!$u || $u->{'active'} ne 'active');
+&backquote_command("$config{'swanctl_cmd'} --stats >/dev/null 2>&1");
+return $? ? 0 : 1;
+}
+
+# swanctl_list_sas()
+sub swanctl_list_sas
+{
+my $out = &backquote_command("$config{'swanctl_cmd'} --list-sas 2>&1");
+return ( ) if ($?);
+my @rv;
+my $conn;
+foreach my $l (split(/\r?\n/, $out)) {
+	# net-net: #1, ESTABLISHED, IKEv2, abc123_i def456_r
+	if ($l =~ /^(\S+):\s+#(\d+),\s+(\S+?),?\s+(.*)$/) {
+		$conn = $1;
+		push(@rv, { 'conn' => $1, 'uniqueid' => $2, 'state' => uc($3),
+			    'info' => $4, 'child' => 0 });
+		}
+	#   net-net: #1, reqid 1, INSTALLED, TUNNEL, ESP:AES_GCM_16-256
+	elsif ($l =~ /^\s+(\S+):\s+#(\d+),\s+reqid\s+\d+,\s+(\S+?),?\s+(.*)$/) {
+		push(@rv, { 'conn' => $1, 'uniqueid' => $2, 'state' => uc($3),
+			    'info' => $4, 'child' => 1, 'ike' => $conn });
+		}
+	}
+return @rv;
+}
+
+# swanctl_tunnel_status(name, &sas)
+sub swanctl_tunnel_status
+{
+my ($name, $sas) = @_;
+foreach my $s (@$sas) {
+	next if ($s->{'conn'} ne $name);
+	return 'up' if ($s->{'state'} =~ /ESTABLISHED|INSTALLED/);
+	return 'connecting';
+	}
+return 'down';
+}
+
+# swanctl_apply_config()
+# --load-all reloads connections, secrets, pools and authorities without dropping
+# established SAs. Never a restart.
+sub swanctl_apply_config
+{
+my $out = &backquote_logged("$config{'swanctl_cmd'} --load-all --noprompt 2>&1");
+return $? ? "<pre>".&html_escape($out)."</pre>" : undef;
+}
+
+1;

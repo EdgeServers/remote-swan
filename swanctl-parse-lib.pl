@@ -130,18 +130,34 @@ while ($$pos < scalar(@$lref)) {
 			     'refs' => $refs ne '' ? [ split(/\s*,\s*/, $refs) ] : undef,
 			     'path' => [ @{$parent ? $parent->{'path'} : []}, $name ] };
 		$$pos++;
-		# Handle a same-line closing brace: "name { }" or "name { k = v }".
-		# Absent from the corpus (only ever seen in comments) but legal, and
-		# cheap to support; a parser that chokes here would be a latent bug.
+		# Content on the same line as the opening brace: "name { }",
+		# "name { k = v }", or "name { k = v" continuing below.
 		if ($rest =~ /\S/) {
-			my @extra = ($rest);
-			# Re-feed the remainder as a one-line pseudo-block.
-			my $sub = 0;
-			$node->{'members'} = &sw_parse_block(\@extra, \$sub, $file,
-							    $node, $seen, $depth+1);
-			$_->{'line'} = $_->{'eline'} = $startline
-				foreach (@{$node->{'members'}});
+			my $inner = $rest;
+			# A '}' at the end of this line closes THIS section. It must be
+			# removed before the remainder is parsed, or it ends up glued to
+			# the last value -- "auth = pubkey }" instead of "auth = pubkey".
+			my $closed = ($inner =~ s/\s*\}\s*$//) ? 1 : 0;
+			if ($inner =~ /\S/) {
+				# Re-feed the remainder as a one-line pseudo-block.
+				my @extra = ($inner);
+				my $sub = 0;
+				$node->{'members'} = &sw_parse_block(\@extra, \$sub, $file,
+								     $node, $seen,
+								     $depth+1);
+				$_->{'line'} = $_->{'eline'} = $startline
+					foreach (@{$node->{'members'}});
+				}
 			$node->{'eline'} = $startline;
+			if (!$closed) {
+				# Opened inline but not closed -- the body continues on the
+				# following lines.
+				my $more = &sw_parse_block($lref, $pos, $file, $node,
+							   $seen, $depth+1);
+				push(@{$node->{'members'}}, @$more);
+				$node->{'eline'} = $$pos;
+				$$pos++;
+				}
 			push(@rv, $node);
 			next;
 			}

@@ -163,9 +163,36 @@ $t = &parse1(&fixture("commas.conf", "connections {\n\ta {\n\t\tproposals = aes2
 &ok(&node_value($t,'connections','a','proposals') eq 'aes256-sha256-modp2048, aes128-sha1-modp1024',
     "comma/space value mangled");
 
-# inline braces -- absent from the corpus (comments only) but legal
+# Inline braces -- absent from the corpus (comments only) but legal, and real swanctl
+# configs use the compact "local-1 { auth = pubkey }" form.
+#
+# This assertion originally only checked the NODE EXISTED, and passed while the parser
+# was gluing the closing brace onto the value ("foo/*.conf }"). Assert the value.
 $t = &parse1(&fixture("inline.conf", "charon {\n\tplugins { include foo/*.conf }\n}\n"));
-&ok(&find_node($t,'charon','plugins'), "inline brace section not parsed");
+my $pl = &find_node($t,'charon','plugins');
+&ok($pl, "inline brace section not parsed");
+my ($inc) = grep { $_->{'type'} eq 'include' } @{$pl->{'members'}||[]};
+&ok($inc, "include inside an inline-brace section not found");
+&ok($inc && $inc->{'value'} eq 'foo/*.conf',
+    "inline '}' glued onto the include value: got '".($inc?$inc->{'value'}:'?')."'");
+
+# the compact single-line auth-round form
+$t = &parse1(&fixture("inline2.conf", "connections {\n\ta {\n\t\tlocal-1 { auth = pubkey }\n\t\tremote-1 { auth = eap-mschapv2 }\n\t}\n}\n"));
+&ok(&node_value($t,'connections','a','local-1','auth') eq 'pubkey',
+    "inline '}' glued onto value: got '".(&node_value($t,'connections','a','local-1','auth')//'undef')."'");
+&ok(&node_value($t,'connections','a','remote-1','auth') eq 'eap-mschapv2',
+    "second inline section broken");
+
+# empty inline section
+$t = &parse1(&fixture("inline3.conf", "connections {\n\ta { }\n}\n"));
+&ok(&find_node($t,'connections','a'), "empty inline section 'a { }' not parsed");
+
+# opened inline, closed on a later line
+$t = &parse1(&fixture("inline4.conf", "connections {\n\ta { version = 2\n\t\tlocal_addrs = 1.1.1.1\n\t}\n}\n"));
+&ok(&node_value($t,'connections','a','version') eq '2',
+    "inline-opened section: first setting lost");
+&ok(&node_value($t,'connections','a','local_addrs') eq '1.1.1.1',
+    "inline-opened section: continuation lines lost");
 
 # no trailing newline
 $t = &parse1(&fixture("nonl.conf", "connections {\n\ta {\n\t\tversion = 2\n\t}\n}"));
