@@ -1,0 +1,181 @@
+<header>Configuring a tunnel from a VPN request form</header>
+
+Most site-to-site VPNs start as a form. The other organisation sends a filled-in sheet of
+tunnel properties &mdash; Phase 1, Phase 2, encryption domains &mdash; and your job is to
+turn it into a working configuration. The vocabulary on those forms comes from IKEv1 and
+from firewall vendors, and does not line up with StrongSwan's. This page maps one to the
+other.
+
+The examples use documentation addresses. Substitute your own.
+
+<h3>A worked example</h3>
+
+Say the form arrives looking like this, and you are the <b>Partner</b> column:
+
+<pre>
+  Tunnel Properties            Their Device        Partner Device (you)
+  Phase 1
+    Authentication Method      Pre-shared          Pre-shared
+    Encryption Scheme          IKEv2               IKEv2
+    Diffie-Hellman Group       Group 21            Group 21
+    Encryption Algorithm       AES256              AES256
+    Hashing Algorithm          SHA512              SHA512
+    Main or Aggressive Mode    Main                Main
+    Lifetime                   86400 seconds       86400 seconds
+  Phase 2
+    Encapsulation              ESP                 ESP
+    Encryption Algorithm       AES256              AES256
+    Authentication Algorithm   SHA512              SHA512
+    Perfect Forward Secrecy    No PFS              No PFS
+    Lifetime                   3600 seconds        3600 seconds
+
+  VPN Peer IP Address          203.0.113.10        198.51.100.20
+  Encryption Domain            UAT  - 10.50.20.7   172.20.5.40/32
+                               PROD - 10.50.10.11,
+                                      10.50.10.12,
+                                      10.50.10.13
+  Pre-shared Secret            (shared separately)
+</pre>
+
+<h3>What goes where</h3>
+
+<table border=1 cellpadding=4>
+<tr><th>Form row</th><th>Where it goes in this module</th></tr>
+<tr><td>Authentication Method: Pre-shared</td>
+    <td><b>Local</b> and <b>Remote</b> tabs &rarr; Authentication method = <i>Pre-shared key</i></td></tr>
+<tr><td>Encryption Scheme: IKEv2</td>
+    <td><b>General</b> &rarr; IKE version = <i>IKEv2</i></td></tr>
+<tr><td>Phase 1 DH Group / Encryption / Hashing</td>
+    <td><b>Crypto</b> &rarr; IKE proposals (one string &mdash; see below)</td></tr>
+<tr><td>Main or Aggressive Mode</td>
+    <td><b>Nowhere.</b> See the traps below.</td></tr>
+<tr><td>Phase 1 Lifetime</td>
+    <td><b>Crypto</b> &rarr; Rekey IKE SA after</td></tr>
+<tr><td>Phase 2 Encryption / Authentication</td>
+    <td><b>Crypto</b> &rarr; ESP proposals</td></tr>
+<tr><td>Perfect Forward Secrecy</td>
+    <td><b>Crypto</b> &rarr; ESP proposals &mdash; by what you leave <i>out</i></td></tr>
+<tr><td>Phase 2 Lifetime</td>
+    <td><b>Crypto</b> &rarr; Rekey IPsec SA after</td></tr>
+<tr><td>Encapsulation: ESP</td>
+    <td><b>Nowhere.</b> StrongSwan uses ESP unless told otherwise.</td></tr>
+<tr><td>Your VPN Peer IP</td>
+    <td><b>Local</b> &rarr; Endpoint address</td></tr>
+<tr><td>Their VPN Peer IP</td>
+    <td><b>Remote</b> &rarr; Endpoint address</td></tr>
+<tr><td>Your Encryption Domain</td>
+    <td><b>Local</b> &rarr; Local networks</td></tr>
+<tr><td>Their Encryption Domain</td>
+    <td><b>Remote</b> &rarr; Remote networks</td></tr>
+<tr><td>Pre-shared Secret</td>
+    <td><b>Secrets and keys</b> &rarr; Add a pre-shared key</td></tr>
+</table>
+
+<h3>Building the proposal strings</h3>
+
+A form lists the algorithms in rows; StrongSwan wants them as one hyphenated string per
+phase. Phase 1 becomes the <b>IKE proposals</b> field, Phase 2 the <b>ESP proposals</b>
+field.
+
+For the example above:
+
+<pre>
+  IKE proposals    aes256-sha512-ecp521
+                   |      |       |
+                   |      |       +-- Diffie-Hellman Group 21
+                   |      +---------- Hashing Algorithm SHA512
+                   +----------------- Encryption Algorithm AES256
+
+  ESP proposals    aes256-sha512
+                   |      |
+                   |      +---------- Authentication Algorithm SHA512
+                   +----------------- Encryption Algorithm AES256
+                                      ...and NO group, because "No PFS"
+</pre>
+
+Set <b>Reject proposals not listed</b> to <i>Yes</i> on both, so the tunnel only ever comes
+up with the algorithms you agreed. With <i>No</i>, StrongSwan may fall back to its own
+defaults and you can end up with a tunnel that works but does not match the form.
+
+Diffie-Hellman group numbers translate as: Group 14 &rarr; <tt>modp2048</tt>,
+Group 19 &rarr; <tt>ecp256</tt>, Group 20 &rarr; <tt>ecp384</tt>,
+Group 21 &rarr; <tt>ecp521</tt>. Hashes are <tt>sha256</tt>, <tt>sha384</tt>,
+<tt>sha512</tt>; ciphers <tt>aes128</tt>, <tt>aes256</tt>.
+
+<h3>Lifetimes</h3>
+
+Forms usually say <i>Lifetime (for renegotiation)</i>. That is when the tunnel
+<b>rekeys</b>, so it goes in <b>Rekey IKE SA after</b> and <b>Rekey IPsec SA after</b>
+&mdash; 86400 seconds is <tt>24h</tt>, 3600 is <tt>1h</tt>. This module accepts
+<tt>s</tt>, <tt>m</tt>, <tt>h</tt> and <tt>d</tt> suffixes.
+
+<b>Leave "Delete ... after" on Default.</b> It is tempting to put the form's number in both
+fields, and it is wrong: that tells StrongSwan to rekey at exactly the moment the SA
+expires. Left alone, StrongSwan sets the hard limit slightly beyond the rekey time and
+randomises the rekey a little <i>earlier</i>, so it always renegotiates before the far end
+expires the SA. That is what you want.
+
+<h3>Encryption domains</h3>
+
+"Encryption domain" is firewall vocabulary for the networks carried by the tunnel &mdash;
+what this module calls <b>Local networks</b> and <b>Remote networks</b>, and what
+StrongSwan calls traffic selectors.
+
+Forms often list bare addresses. <b>A bare address is a /32</b>: write
+<tt>10.50.20.7</tt> as <tt>10.50.20.7/32</tt>. Several go in one field, comma separated:
+
+<pre>
+  Local networks     172.20.5.40/32
+  Remote networks    10.50.20.7/32, 10.50.10.11/32, 10.50.10.12/32, 10.50.10.13/32
+</pre>
+
+<h3>The pre-shared key</h3>
+
+A well-written form does not contain the key &mdash; it says "shared separately", because
+the form itself travels through email and ticket systems. Get it by another route, then add
+it under <b>Secrets and keys</b> with both peer addresses as its identities. Both ends must
+hold exactly the same value.
+
+<h3>Four traps</h3>
+
+<b>1. "No PFS" means leaving the group out.</b> The natural instinct is to repeat
+<tt>ecp521</tt> in the ESP proposals to match Phase 1. Doing so switches Perfect Forward
+Secrecy <i>on</i>, and Phase 2 then fails against a peer that has it off. A group in the ESP
+proposals <i>is</i> PFS; no group is no PFS.
+
+<b>2. "Main or Aggressive Mode" does not apply to IKEv2.</b> It is an IKEv1 setting that
+survives on forms out of habit. There is no field for it here and nothing to do about it. A
+form saying "Main" is not telling you to use IKEv1.
+
+<b>3. A bare IP is a /32.</b> Covered above, and worth repeating: it is the most common
+reason a tunnel comes up and then carries no traffic.
+
+<b>4. If this host is behind NAT, set the identity by hand.</b> On a cloud instance with a
+mapped public address, the host only ever sees its <i>private</i> address &mdash; check with
+<tt>ip addr</tt>. StrongSwan will then offer that private address as its identity, and the
+far end, which expects your public one, rejects the connection. Fill in <b>Local</b> &rarr;
+<b>Identity</b> with the public address from the form instead of leaving it on
+<i>Derive from address</i>. If the public address is on the interface directly, you can
+leave it alone.
+
+<h3>When the far end wants a separate Phase 2 per network</h3>
+
+The tunnel editor manages <b>one</b> pair of traffic selectors, which is why the four
+example networks above all go in one field. Some firewalls &mdash; FortiGate in particular
+&mdash; instead create a separate Phase 2 for every network pair, and expect the same from
+you.
+
+If the tunnel establishes but only one of several networks passes traffic, that is what has
+happened. StrongSwan can do it &mdash; it takes several child SAs on one connection &mdash;
+but this editor cannot express that. Use <b>Import tunnels</b> with a fragment written by
+hand, or the direct configuration editor.
+
+<h3>Checking it worked</h3>
+
+Apply the configuration, bring the tunnel up, and look at <b>Live IPsec connections</b>. An
+established IKE SA with a child SA beneath it means both phases negotiated and traffic can
+flow. An IKE SA with no child means the two ends agreed who each other are but could not
+agree on Phase 2 &mdash; look first at PFS and at the traffic selectors.
+
+If nothing establishes at all, StrongSwan's log says why in detail, and the reason is
+usually a mismatched proposal or a pre-shared key that differs by a stray space.

@@ -9,3 +9,8 @@
 *~
 *.swp
 .DS_Store
+
+# Customer VPN request forms and other supplied material. These carry real peer
+# addresses, internal ranges and personal contact details; they are working input,
+# not part of the module, and must never reach git history or a package.
+sample/

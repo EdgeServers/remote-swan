@@ -24,6 +24,10 @@ whatever happens.
 The rekey time must be shorter than the delete time, or the SA can never rekey and simply
 dies when it expires. This module refuses to save that combination.
 
+If a form gave you a single "Lifetime (for renegotiation)" per phase, that is the
+<i>rekey</i> time; see
+<a href='/help.cgi/remotswan/vpnform'>configuring a tunnel from a VPN request form</a>.
+
 <b>Note for ipsec.conf users:</b> <tt>ipsec.conf</tt> does not describe lifetimes this
 way. It has <tt>ikelifetime</tt>/<tt>keylife</tt> (hard limits) and <tt>rekeymargin</tt>
 (how long before expiry to rekey). This module converts between the two, so what you see
@@ -31,7 +35,11 @@ here is the real rekey point, not the raw file value.
 
 <h3>Proposals</h3>
 
-A proposal is a cipher suite, like <tt>aes256-sha256-modp2048</tt>. Leaving the field
+A proposal is a cipher suite, like <tt>aes256-sha256-modp2048</tt>. If you are working from
+a VPN request form that lists the algorithms in separate rows, see
+<a href='/help.cgi/remotswan/vpnform'>configuring a tunnel from a VPN request form</a> for
+how to turn those rows into one of these strings &mdash; including what "No PFS" means
+here. Leaving the field
 empty uses StrongSwan's defaults, which are sensible.
 
 <b>Reject proposals not listed</b> controls whether the peer may negotiate something you

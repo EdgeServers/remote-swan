@@ -55,14 +55,17 @@ my $t = {
 	'children' => [ { 'name' => 'net-net',
 			  'local_ts' => [ $lnet ], 'remote_ts' => [ $rnet ],
 			  'mode' => 'tunnel',
-			  'esp_proposals' => [ 'aes256-sha256-modp2048' ],
+			  # No DH group here: the form says "No PFS", and a group in the
+			  # ESP proposals IS PFS. This is the pairing the help page warns
+			  # about, so the test proves it rather than asserting it.
+			  'esp_proposals' => [ $ENV{'RSWAN_ESP'} || 'aes256-sha256-modp2048' ],
 			  'strict' => 1,
 			  # 'trap' would wait for traffic; the moon side initiates
 			  # explicitly in the script so the test is deterministic.
 			  'start_action' => 'none' } ],
-	'proposals' => [ 'aes256-sha256-modp2048' ],
+	'proposals' => [ $ENV{'RSWAN_IKE'} || 'aes256-sha256-modp2048' ],
 	'ike_strict' => 1,
-	'rekey_time' => '4h',
+	'rekey_time' => $ENV{'RSWAN_REKEY'} || '4h',
 	'pools' => [ ], 'vips' => [ ],
 	'inherited' => { }, 'unknown' => { },
 	};
