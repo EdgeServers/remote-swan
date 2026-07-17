@@ -348,3 +348,42 @@ Two environment problems were solved without weakening anything:
   already creates.
 
 Run it with `sudo bash test/netns-tunnel.sh`; `... clean` tears everything down.
+
+---
+
+## 9. The VPN-form mapping, verified against charon
+
+`help/vpnform.html` documents how a filled-in S2S VPN request form maps onto this module's
+fields. Those claims are not from reading the spec -- `test/netns-tunnel.sh` was run with a
+real form's algorithms (`RSWAN_IKE`/`RSWAN_ESP`/`RSWAN_REKEY` exist for exactly this), and
+charon reported back:
+
+```
+net-net: IKEv2, no reauthentication, rekeying every 86400s
+  AES_CBC-256/HMAC_SHA2_512_256/PRF_HMAC_SHA2_512/ECP_521
+  established 0s ago, rekeying in 83032s
+  net-net: #1, reqid 1, INSTALLED, TUNNEL, ESP:AES_CBC-256/HMAC_SHA2_512_256
+    installed 0s ago, rekeying in 3266s, expires in 3960s
+
+3 packets transmitted, 3 received, 0% packet loss
+ESP counters moved: 6 packets / 504 bytes encrypted (oseq 0x3)
+```
+
+Each documented claim, and what proves it:
+
+| Claim in the help page | Evidence |
+|---|---|
+| DH **Group 21** &rarr; `ecp521` | charon negotiated **`ECP_521`** |
+| **SHA512** &rarr; `sha512` | charon negotiated **`HMAC_SHA2_512_256`** / `PRF_HMAC_SHA2_512` |
+| **AES256** &rarr; `aes256` | charon negotiated **`AES_CBC-256`** |
+| **No PFS** = omit the group from `esp_proposals` | IKE line carries `ECP_521`; the **ESP line carries no group at all** |
+| The form's "Lifetime" is the **rekey** point | `rekey_time = 24h` &rarr; "rekeying every 86400s" |
+| Leaving "Delete after" on Default rekeys **early**, ahead of the peer's hard expiry | "rekeying in **83032**s" against 86400 -- jitter subtracts |
+| StrongSwan sets the hard limit to rekey x 1.1 | child rekey 3600s &rarr; "expires in **3960**s" |
+
+The proposals were written by remotSwan's own writers, so this also re-proves the swanctl
+writer end to end with a second, quite different algorithm set.
+
+**Caveat, so the table is not read as more than it is:** the run set only the IKE rekey.
+The child's 3600s is charon's *default*, which happens to equal the form's Phase 2
+lifetime -- so the child rekey matched by coincidence, not because the test set it.
