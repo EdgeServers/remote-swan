@@ -235,3 +235,42 @@ It's a documentation file. Two consequences:
 - Default write target for new swanctl tunnels: **`conf.d/`**, not `swanctl.conf`.
 - The `/etc/strongswan.d` corpus bet is **validated** by swanctl.conf(5) deferring to
   strongswan.conf(5) for syntax.
+
+---
+
+## 6. AppArmor confines swanctl to /etc/swanctl/** (found in Phase 4)
+
+`/etc/apparmor.d/usr.sbin.swanctl` (shipped by strongswan-swanctl) restricts the binary to
+reading:
+
+```
+/etc/strongswan.conf   r,
+/etc/strongswan.d/     r,
+/etc/strongswan.d/**   r,
+/etc/swanctl/**        r,
+/usr/sbin/swanctl      r,
+```
+
+There is a matching profile for charon-systemd. Verified from the kernel audit log --
+`swanctl --load-conns --file /tmp/...` run **as root** is still refused:
+
+```
+apparmor="DENIED" operation="open" profile="/usr/sbin/swanctl"
+name="/tmp/sw-confd/remotswan.conf" requested_mask="r" denied_mask="r" fsuid=0
+```
+
+Note `fsuid=0`: being root does not help, and the error swanctl prints is the misleading
+"failed to open config file" -- it looks like a permissions or typo problem, and nothing
+points at AppArmor unless you read the audit log.
+
+**Consequences for remotSwan:**
+
+* `swanctl_addfile` defaults to `/etc/swanctl/conf.d/remotswan.conf`, which is inside the
+  allowed tree. Good.
+* But it is a user-editable module setting. Pointed anywhere outside `/etc/swanctl/`, the
+  module would write the file successfully, report success, and charon would silently
+  never load it -- the worst kind of failure. **Validate it in config.info / at save time
+  and refuse a path outside `$config{'swanctl_dir'}`.** (TODO, Phase 8.)
+* Any Phase 9 netns testing that points STRONGSWAN_CONF or a swanctl config root at /tmp
+  will hit this. Either put test configs under /etc/swanctl/, or set the profile to
+  complain mode for the test run (`aa-complain /usr/sbin/swanctl`).
