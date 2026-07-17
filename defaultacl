@@ -1,0 +1,10 @@
+tunnels=2
+secrets=0
+certs=1
+pools=1
+apply=1
+control=1
+up=1
+logs=1
+raw=0
+sysinfo=1

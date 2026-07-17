@@ -1,0 +1,14 @@
+backend=Backend to manage,1,auto-Autodetect,swanctl-swanctl / vici (modern),stroke-ipsec.conf / stroke (legacy)
+swanctl_cmd=Full path to swanctl command,0
+swanctl_conf=swanctl configuration file,0
+swanctl_dir=swanctl configuration directory,0
+swanctl_addfile=File to add new swanctl tunnels to,0
+ipsec_cmd=Full path to ipsec command,0
+ipsec_conf=ipsec.conf configuration file,0
+ipsec_secrets=ipsec.secrets file,0
+ipsec_d=ipsec.d directory,0
+strongswan_conf=strongswan.conf file,0
+policies_dir=Policy files directory,0
+logfile=File to which IPsec messages are logged,0
+show_default_conn=Show 'conn %default' in tunnel list?,1,1-Yes,0-No
+backup_private=Include private keys in module backups?,1,0-No (recommended),1-Yes

@@ -1,0 +1,39 @@
+index_title=StrongSwan IPsec VPN
+index_detect=Backend detection
+index_hbackend=Backend
+index_hinst=Installed?
+index_hunit=Systemd unit
+index_hactive=Active
+index_hboot=At boot
+index_hconns=Has connections?
+index_hsel=Managing
+index_nounit=<i>none found</i>
+
+yes=Yes
+no=No
+
+backend_swanctl=swanctl / vici (modern)
+backend_stroke=ipsec.conf / stroke (legacy)
+backend_none=None
+
+banner_backend=Backend: $1
+banner_conf=Configuration file: $1
+banner_unit=Systemd unit: $1 ($2, $3 at boot)
+banner_version=StrongSwan version: $1 (kernel $2)
+banner_nokern=unknown
+banner_forced=The backend is pinned by the <a href='$1'>module configuration</a> rather than auto-detected.
+banner_forcedlink=module configuration
+
+banner_none=StrongSwan does not appear to be installed. Install the modern stack with <tt>apt install strongswan-swanctl charon-systemd</tt>, or the legacy stack with <tt>apt install strongswan</tt>. If it is installed in a non-standard location, correct the paths in the module configuration ($1).
+
+banner_botherr=Both StrongSwan stacks are running at the same time.
+banner_botherr2=$1 and $2 are both active. Both run the charon daemon, both bind the same kernel XFRM sockets, and both install policies into the same kernel SAD/SPD. Neither systemd unit declares Conflicts=, so systemd will not prevent this. Stop one of them before continuing. All configuration changes are refused while this is the case.
+banner_bothwarn=Both stacks are installed. $1 is not running now, but is still configured to start at boot, and will conflict with the running stack when it does. Consider disabling it.
+banner_bothidle=Both stacks are installed but neither is running. Starting both will cause a conflict; start only one.
+
+conflict_ewrite=Refusing to save: both StrongSwan stacks are currently active and fighting over the kernel IPsec state. Stop one of them first.
+
+log_start=Started IPsec
+log_stop=Stopped IPsec
+log_restart=Restarted IPsec
+log_apply=Applied configuration

@@ -1,0 +1,14 @@
+backend=auto
+swanctl_cmd=/usr/sbin/swanctl
+swanctl_conf=/etc/swanctl/swanctl.conf
+swanctl_dir=/etc/swanctl
+swanctl_addfile=/etc/swanctl/conf.d/remotswan.conf
+ipsec_cmd=/usr/sbin/ipsec
+ipsec_conf=/etc/ipsec.conf
+ipsec_secrets=/etc/ipsec.secrets
+ipsec_d=/etc/ipsec.d
+strongswan_conf=/etc/strongswan.conf
+policies_dir=/etc/ipsec.d/policies
+logfile=/var/log/syslog
+show_default_conn=1
+backup_private=0

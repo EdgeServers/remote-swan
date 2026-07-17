@@ -1,0 +1,338 @@
+# swanctl-parse-lib.pl
+# Parser and writer for strongSwan's generic nested-brace config format.
+#
+# This file knows NOTHING about tunnels, connections or IPsec. It is a pure syntax layer,
+# used for both swanctl.conf and strongswan.conf -- swanctl.conf(5) explicitly defers to
+# strongswan.conf(5) for "a description of the basic file syntax", so they are the same
+# grammar. That is what makes /etc/strongswan.d/**/*.conf a valid test corpus.
+#
+# Grammar, per strongswan.conf(5) SYNTAX:
+#
+#     settings := (section|keyvalue)*
+#     section  := name { settings }
+#     keyvalue := key = value\n
+#     section  := name : references { settings }        # inheritance
+#     references := absname[, absname]*
+#     absname    := name[.name]*
+#
+#   - Values must be terminated by a newline (value runs to EOL).
+#   - Comments use '#'.
+#   - Indentation is optional; tabs or spaces.
+#   - Section names and keys may contain any printable character EXCEPT:
+#         . , : { } = " # \n \t space
+#
+# Note what that char rule implies, because it is easy to get wrong:
+#   * '.' is NOT a name character -- it is the path separator in references (absname).
+#   * The set is defined by EXCLUSION, so '/', '@', '*', '+', '%' etc. are all legal in a
+#     name. An allow-list like [A-Za-z0-9_.-] is wrong in both directions: it permits '.'
+#     which is illegal, and rejects legal characters.
+#
+# Deliberately NOT implemented:
+#   * Backslash line-continuation. strongswan.conf(5) documents no such thing, and there
+#     are zero instances across the whole /etc/strongswan.d corpus. Not implemented on
+#     speculation; add it if a real config ever needs it.
+#   * ${var} expansion. strongSwan does not do this at parse time, and dovecot-lib.pl's
+#     equivalent feature would corrupt real values like ${sysconfdir}/ipsec.secrets.
+#     Values are kept verbatim, always.
+#   * Static resolution of ':' references. strongswan.conf(5): "References are evaluated
+#     dynamically at runtime, so referring to sections later in the config file or included
+#     via other files is no problem." Resolving them at parse time would be wrong.
+#
+# The node shape:
+#   { 'name'    => 'connections',
+#     'value'   => '',              # unused for sections; the value for settings
+#     'section' => 1,               # 1 = section, 0 = key/value setting
+#     'refs'    => [ 'conn-defaults', 'eap-defaults' ],   # from  name : a, b {
+#     'members' => [ <node>, ... ], # child nodes, sections only
+#     'parent'  => <node> | undef,
+#     'path'    => [ 'connections', 'net-net' ],          # full path from root
+#     'line'    => 12,              # 0-based first line, in 'file'
+#     'eline'   => 40,              # 0-based last line (the closing brace, for sections)
+#     'file'    => '/etc/swanctl/swanctl.conf',
+#     'indent'  => "\t\t",          # verbatim leading whitespace, preserved on rewrite
+#     'type'    => 'include',       # only for include directives
+#   }
+
+# Name/key character class, straight from strongswan.conf(5)'s exclusion list.
+# \s covers space, \t and \n.
+$sw_name_re = qr/[^.,:{}="#\s]+/;
+
+# parse_swanctl(file, [&parent], [&seenfiles])
+# Returns an arrayref of top-level nodes. Follows include directives.
+sub parse_swanctl
+{
+my ($file, $parent, $seen) = @_;
+$seen ||= { };
+# Guard against include cycles -- include globs are user-controlled.
+return [ ] if ($seen->{$file}++);
+my $lref = &read_file_lines($file, 1);
+my $pos = 0;
+my $rv = &sw_parse_block($lref, \$pos, $file, $parent, $seen, 0);
+return $rv;
+}
+
+# sw_parse_block(&lines, \$pos, file, &parent, &seen, depth)
+# Recursive-descent over one brace level. Advances $$pos past the closing brace.
+sub sw_parse_block
+{
+my ($lref, $pos, $file, $parent, $seen, $depth) = @_;
+my @rv;
+while ($$pos < scalar(@$lref)) {
+	my $line = $lref->[$$pos];
+	my $stripped = &sw_strip_comment($line);
+
+	# Blank / comment-only line
+	if ($stripped !~ /\S/) {
+		$$pos++;
+		next;
+		}
+
+	# Closing brace ends this block. Do not consume it at depth 0 -- a stray '}' there
+	# is malformed, and swallowing it would silently corrupt the file on rewrite.
+	if ($stripped =~ /^\s*\}/) {
+		last;
+		}
+
+	my ($indent) = $line =~ /^(\s*)/;
+
+	# include <glob>
+	if ($stripped =~ /^\s*include\s+(\S.*?)\s*$/) {
+		my $glob = $1;
+		my $node = { 'name' => 'include', 'type' => 'include', 'value' => $glob,
+			     'section' => 0, 'parent' => $parent, 'file' => $file,
+			     'line' => $$pos, 'eline' => $$pos, 'indent' => $indent,
+			     'path' => [ @{$parent ? $parent->{'path'} : []}, 'include' ] };
+		# Relative include paths resolve against the directory of the file
+		# containing the include statement (strongswan.conf(5)).
+		my $g = $glob;
+		if ($g !~ m{^/}) {
+			my $dir = $file; $dir =~ s{/[^/]*$}{};
+			$g = "$dir/$g";
+			}
+		my @inc;
+		foreach my $m (glob($g)) {
+			next if (!-f $m);
+			push(@inc, @{&parse_swanctl($m, $parent, $seen)});
+			}
+		$node->{'included'} = \@inc;
+		push(@rv, $node);
+		$$pos++;
+		next;
+		}
+
+	# Section:  name {           |  name : ref1, ref2 {
+	if ($stripped =~ /^\s*($sw_name_re)\s*(?::\s*([^{]*?)\s*)?\{\s*(.*)$/) {
+		my ($name, $refs, $rest) = ($1, $2, $3);
+		my $startline = $$pos;
+		my $node = { 'name' => $name, 'value' => '', 'section' => 1,
+			     'parent' => $parent, 'file' => $file, 'line' => $startline,
+			     'indent' => $indent, 'members' => [ ],
+			     'refs' => $refs ne '' ? [ split(/\s*,\s*/, $refs) ] : undef,
+			     'path' => [ @{$parent ? $parent->{'path'} : []}, $name ] };
+		$$pos++;
+		# Handle a same-line closing brace: "name { }" or "name { k = v }".
+		# Absent from the corpus (only ever seen in comments) but legal, and
+		# cheap to support; a parser that chokes here would be a latent bug.
+		if ($rest =~ /\S/) {
+			my @extra = ($rest);
+			# Re-feed the remainder as a one-line pseudo-block.
+			my $sub = 0;
+			$node->{'members'} = &sw_parse_block(\@extra, \$sub, $file,
+							    $node, $seen, $depth+1);
+			$_->{'line'} = $_->{'eline'} = $startline
+				foreach (@{$node->{'members'}});
+			$node->{'eline'} = $startline;
+			push(@rv, $node);
+			next;
+			}
+		$node->{'members'} = &sw_parse_block($lref, $pos, $file, $node,
+						     $seen, $depth+1);
+		# $$pos now sits on the closing brace (or EOF if truncated)
+		$node->{'eline'} = $$pos;
+		$$pos++;
+		push(@rv, $node);
+		next;
+		}
+
+	# Setting:  key = value      (value runs to EOL, may be empty)
+	if ($stripped =~ /^\s*($sw_name_re)\s*=\s*(.*?)\s*$/) {
+		my ($key, $val) = ($1, $2);
+		push(@rv, { 'name' => $key, 'value' => $val, 'section' => 0,
+			    'parent' => $parent, 'file' => $file,
+			    'line' => $$pos, 'eline' => $$pos, 'indent' => $indent,
+			    'path' => [ @{$parent ? $parent->{'path'} : []}, $key ] });
+		$$pos++;
+		next;
+		}
+
+	# Unrecognised. Keep it as an opaque node so a rewrite cannot lose it.
+	push(@rv, { 'name' => undef, 'value' => $stripped, 'section' => 0,
+		    'type' => 'unknown', 'parent' => $parent, 'file' => $file,
+		    'line' => $$pos, 'eline' => $$pos, 'indent' => $indent,
+		    'path' => [ @{$parent ? $parent->{'path'} : []} ] });
+	$$pos++;
+	}
+return \@rv;
+}
+
+# sw_strip_comment(line)
+# Removes a trailing # comment, but NOT one inside a double-quoted value.
+# dovecot-lib.pl gets this wrong; we must not.
+sub sw_strip_comment
+{
+my ($line) = @_;
+my $out = '';
+my $inq = 0;
+foreach my $c (split(//, $line)) {
+	if ($c eq '"') { $inq = !$inq; }
+	elsif ($c eq '#' && !$inq) { last; }
+	$out .= $c;
+	}
+return $out;
+}
+
+# find_node(&nodes, @path)
+# Finds a node by its FULL path, unambiguously. This is why nodes carry a path: swanctl
+# nests 3-4 deep with many identically-named siblings ('local-1' and 'children' appear
+# under every connection), so a flat find-by-name would be hopelessly ambiguous.
+sub find_node
+{
+my ($nodes, @path) = @_;
+my $cur = $nodes;
+my $found;
+foreach my $p (@path) {
+	$found = undef;
+	foreach my $n (@$cur) {
+		if (defined($n->{'name'}) && $n->{'name'} eq $p) { $found = $n; last; }
+		}
+	return undef if (!$found);
+	$cur = $found->{'members'} || [ ];
+	}
+return $found;
+}
+
+# find_nodes(&nodes, name)
+# All immediate children with the given name.
+sub find_nodes
+{
+my ($nodes, $name) = @_;
+return grep { defined($_->{'name'}) && $_->{'name'} eq $name } @$nodes;
+}
+
+# node_value(&nodes, @path)
+# Convenience: the value of a setting at a path, or undef.
+sub node_value
+{
+my ($nodes, @path) = @_;
+my $n = &find_node($nodes, @path);
+return $n && !$n->{'section'} ? $n->{'value'} : undef;
+}
+
+# sw_header_line(&node)
+# Renders a section's opening line, preserving indent and reference syntax.
+sub sw_header_line
+{
+my ($n) = @_;
+my $r = $n->{'refs'} && @{$n->{'refs'}}
+	  ? " : ".join(", ", @{$n->{'refs'}}) : "";
+return $n->{'indent'}.$n->{'name'}.$r." {";
+}
+
+# sw_setting_line(&node)
+sub sw_setting_line
+{
+my ($n) = @_;
+return $n->{'indent'}.$n->{'name'}." = ".$n->{'value'};
+}
+
+# save_node(&node)
+# Rewrites a single setting's line IN PLACE. Never regenerates the file: everything we do
+# not model stays byte-identical on disk, including comments and ordering.
+sub save_node
+{
+my ($n) = @_;
+$n->{'section'} && &error("save_node called on a section");
+my $lref = &read_file_lines($n->{'file'});
+my $new = &sw_setting_line($n);
+# Preserve any trailing comment that was on the line.
+my $old = $lref->[$n->{'line'}];
+my $stripped = &sw_strip_comment($old);
+if (length($stripped) < length($old)) {
+	$new .= substr($old, length($stripped));
+	}
+$lref->[$n->{'line'}] = $new;
+&flush_file_lines($n->{'file'});
+}
+
+# delete_node(&node)
+# Removes a node's lines and renumbers every later node in the same file.
+sub delete_node
+{
+my ($n, $root) = @_;
+my $lref = &read_file_lines($n->{'file'});
+my $count = $n->{'eline'} - $n->{'line'} + 1;
+splice(@$lref, $n->{'line'}, $count);
+&flush_file_lines($n->{'file'});
+&renumber($root, $n->{'file'}, $n->{'line'}, -$count) if ($root);
+}
+
+# create_node(&parent, &node, &root)
+# Inserts a new node just before the parent's closing brace.
+sub create_node
+{
+my ($parent, $n, $root) = @_;
+my $file = $parent ? $parent->{'file'} : $n->{'file'};
+my $lref = &read_file_lines($file);
+my @lines = $n->{'section'} ? ( &sw_header_line($n), $n->{'indent'}."}" )
+			    : ( &sw_setting_line($n) );
+my $at = $parent ? $parent->{'eline'} : scalar(@$lref);
+splice(@$lref, $at, 0, @lines);
+&flush_file_lines($file);
+&renumber($root, $file, $at, scalar(@lines)) if ($root);
+return $n;
+}
+
+# renumber(&nodes, file, from, delta)
+# Shifts line/eline of every node at or after 'from' in 'file'. Same algorithm as
+# dovecot-lib.pl:407, but walks a real parent/child tree rather than a flat list.
+sub renumber
+{
+my ($nodes, $file, $from, $delta) = @_;
+foreach my $n (@$nodes) {
+	if ($n->{'file'} eq $file) {
+		$n->{'line'}  += $delta if ($n->{'line'}  >= $from);
+		$n->{'eline'} += $delta if ($n->{'eline'} >= $from);
+		}
+	&renumber($n->{'members'}, $file, $from, $delta) if ($n->{'members'});
+	}
+}
+
+# serialize_nodes(&nodes)
+# Renders a parse tree back to text. USED ONLY BY TESTS -- production writes go through
+# save_node/create_node/delete_node so that comments and unmodelled directives survive.
+# A round-trip of parse->serialize is lossy by construction (it drops comments), so the
+# real fidelity test is parse->splice->diff, not this.
+sub serialize_nodes
+{
+my ($nodes, $out) = @_;
+$out ||= [ ];
+foreach my $n (@$nodes) {
+	if ($n->{'type'} eq 'include') {
+		push(@$out, $n->{'indent'}."include ".$n->{'value'});
+		}
+	elsif ($n->{'type'} eq 'unknown') {
+		push(@$out, $n->{'indent'}.$n->{'value'});
+		}
+	elsif ($n->{'section'}) {
+		push(@$out, &sw_header_line($n));
+		&serialize_nodes($n->{'members'}, $out);
+		push(@$out, $n->{'indent'}."}");
+		}
+	else {
+		push(@$out, &sw_setting_line($n));
+		}
+	}
+return $out;
+}
+
+1;
