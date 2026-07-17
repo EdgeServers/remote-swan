@@ -604,6 +604,53 @@ my ($v) = @_;
 return $v =~ /\s/ && $v !~ /^"/ ? '"'.$v.'"' : $v;
 }
 
+# save_stroke_secret(&secret)
+# Rewrites one entry in ipsec.secrets in place.
+sub save_stroke_secret
+{
+my ($s) = @_;
+defined($s->{'line'}) || &error("save_stroke_secret: no line");
+my $lref = &read_file_lines($config{'ipsec_secrets'});
+my @new = &stroke_secret_lines($s);
+my $old = $s->{'eline'} - $s->{'line'} + 1;
+splice(@$lref, $s->{'line'}, $old, @new);
+&flush_file_lines($config{'ipsec_secrets'});
+&secure_secrets_file($config{'ipsec_secrets'});
+return 1;
+}
+
+# create_stroke_secret(&secret)
+sub create_stroke_secret
+{
+my ($s) = @_;
+my $lref = &read_file_lines($config{'ipsec_secrets'});
+push(@$lref, &stroke_secret_lines($s));
+&flush_file_lines($config{'ipsec_secrets'});
+&secure_secrets_file($config{'ipsec_secrets'});
+return 1;
+}
+
+# delete_stroke_secret(&secret)
+sub delete_stroke_secret
+{
+my ($s) = @_;
+defined($s->{'line'}) || &error("delete_stroke_secret: no line");
+my $lref = &read_file_lines($config{'ipsec_secrets'});
+splice(@$lref, $s->{'line'}, $s->{'eline'} - $s->{'line'} + 1);
+&flush_file_lines($config{'ipsec_secrets'});
+return 1;
+}
+
+# stroke_secret_lines(&secret)
+# "ids : TYPE value". An entry with no ids matches any peer, and is written as ": PSK x".
+sub stroke_secret_lines
+{
+my ($s) = @_;
+my $ids = join(" ", @{$s->{'ids'} || []});
+my $val = $s->{'type'} eq 'rsa' && $s->{'file'} ? $s->{'file'} : $s->{'secret'};
+return ( ($ids ne '' ? $ids." " : "").": ".uc($s->{'type'})." ".$val );
+}
+
 # ---------------------------------------------------------------------------
 # Status / control
 # ---------------------------------------------------------------------------

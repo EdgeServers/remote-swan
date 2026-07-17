@@ -354,6 +354,110 @@ return ( ) if (!defined($s));
 return grep { $_ ne '' } split(/[\s,]+/, $s);
 }
 
+# ---------------------------------------------------------------------------
+# Secrets
+#
+# The two backends' secret stores are structurally unrelated: ipsec.secrets is a flat,
+# indentation-continued "ids : TYPE value" file, while swanctl keeps nested blocks inside
+# swanctl.conf. So only the LOGICAL object is unified -- type, ids, secret, file -- and
+# each backend has its own serializer. There is no shared file format and no attempt to
+# invent one.
+# ---------------------------------------------------------------------------
+
+sub list_secrets_all
+{
+my $b = &load_backend() || return ( );
+return $b eq 'swanctl' ? &list_swanctl_secrets() : &list_stroke_secrets();
+}
+
+sub get_secret
+{
+my ($idx) = @_;
+my ($s) = grep { $_->{'idx'} == $idx } &list_secrets_all();
+return $s;
+}
+
+sub save_secret
+{
+my ($s) = @_;
+my $b = &load_backend() || &error($text{'edit_ebackend'});
+return $b eq 'swanctl' ? &save_swanctl_secret($s) : &save_stroke_secret($s);
+}
+
+sub create_secret
+{
+my ($s) = @_;
+my $b = &load_backend() || &error($text{'edit_ebackend'});
+return $b eq 'swanctl' ? &create_swanctl_secret($s) : &create_stroke_secret($s);
+}
+
+sub delete_secret
+{
+my ($s) = @_;
+my $b = &load_backend() || &error($text{'edit_ebackend'});
+return $b eq 'swanctl' ? &delete_swanctl_secret($s) : &delete_stroke_secret($s);
+}
+
+# secure_secrets_file(file)
+# Enforce 0600 root:root on anything holding key material.
+#
+# Called after EVERY write. read_file_lines/flush_file_lines create files with the
+# process umask, which on a default Ubuntu box is 0022 -- so a freshly created
+# ipsec.secrets or conf.d fragment would be world-readable, with every PSK in it.
+sub secure_secrets_file
+{
+my ($file) = @_;
+return if (!-e $file);
+&set_ownership_permissions(0, 0, 0600, $file);
+}
+
+# secret_types()
+# [ value, label ] for the type chooser. swanctl models more of these than stroke can
+# express; the editor offers what the current backend actually supports.
+sub secret_types
+{
+my $b = &detect_backend();
+my @t = ( [ 'psk', $text{'sec_tpsk'} ], [ 'eap', $text{'sec_teap'} ],
+	  [ 'xauth', $text{'sec_txauth'} ] );
+push(@t, [ 'ntlm', $text{'sec_tntlm'} ]) if ($b eq 'swanctl');
+push(@t, [ $b eq 'swanctl' ? 'private' : 'rsa', $text{'sec_tkey'} ]);
+return @t;
+}
+
+# generate_psk([bytes])
+# A random pre-shared key, base64 of /dev/urandom.
+#
+# Exists because the alternative is a human typing one, and humans type "test123". 32
+# bytes is comfortably beyond what IKEv2's PRF can benefit from.
+sub generate_psk
+{
+my ($bytes) = @_;
+$bytes ||= 32;
+my $fh;
+open($fh, "<", "/dev/urandom") || &error($text{'sec_erandom'});
+binmode($fh);
+my $buf;
+read($fh, $buf, $bytes) == $bytes || &error($text{'sec_erandom'});
+close($fh);
+eval "use MIME::Base64";
+my $b64 = $@ ? unpack("H*", $buf) : MIME::Base64::encode_base64($buf, "");
+$b64 =~ s/\s//g;
+return $b64;
+}
+
+# mask_secret(value)
+# What a secret looks like when the viewer is not allowed to see it.
+#
+# The stock module prints every PSK in cleartext in its list view
+# (ipsec/list_secrets.cgi:16-18) -- one page load exposes every key on the box, to anyone
+# with read access to the module, in browser history and any logging proxy in between.
+sub mask_secret
+{
+my ($v) = @_;
+return "" if (!defined($v) || $v eq '');
+return "<tt>&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</tt>";
+}
+
 # valid_tunnel_name(name)
 # Returns the name if it is a tunnel that actually exists in the configuration, or errors.
 #

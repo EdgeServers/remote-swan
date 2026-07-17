@@ -560,6 +560,183 @@ return 1;
 }
 
 # ---------------------------------------------------------------------------
+# Secrets
+#
+# Note the naming trap: swanctl spells a pre-shared key as a section named ike<suffix>,
+# NOT psk<suffix> (swanctl.conf(5): "secrets.ike<suffix>"). The canonical type is 'psk'
+# because that is what it is and what stroke calls it; 'ike' is only the on-disk spelling.
+# ---------------------------------------------------------------------------
+
+# canonical type <-> swanctl section prefix
+%swanctl_sec_types = ( 'psk' => 'ike', 'eap' => 'eap', 'xauth' => 'xauth',
+		       'ntlm' => 'ntlm', 'ppk' => 'ppk', 'private' => 'private',
+		       'rsa' => 'rsa', 'ecdsa' => 'ecdsa', 'pkcs8' => 'pkcs8',
+		       'pkcs12' => 'pkcs12', 'token' => 'token' );
+
+# list_swanctl_secrets()
+# Canonical secrets:
+#   { 'type' => 'psk'|'eap'|..., 'ids' => [..], 'secret' => '..', 'file' => '..',
+#     'name' => 'ike-net-net', 'raw' => <node>, 'confile' => '..' }
+sub list_swanctl_secrets
+{
+my $tree = &get_swanctl_config();
+my %rev = reverse %swanctl_sec_types;
+my @rv;
+foreach my $sec (&swanctl_sections($tree, 'secrets')) {
+	foreach my $n (grep { $_->{'section'} } @{$sec->{'members'} || []}) {
+		# Section is <prefix> or <prefix>-<suffix>; suffix is arbitrary.
+		my ($prefix) = $n->{'name'} =~ /^([^-]+)/;
+		my $type = $rev{$prefix};
+		next if (!$type);
+		my ($eff) = &swanctl_effective($tree, $n);
+		# id, id-1, id-2, ... in numeric order
+		my @ids;
+		foreach my $k (sort { my ($x) = $a =~ /-(\d+)$/; my ($y) = $b =~ /-(\d+)$/;
+				      ($x||0) <=> ($y||0) }
+			       grep { /^id(-\d+)?$/ } keys %$eff) {
+			push(@ids, $eff->{$k}) if ($eff->{$k} ne '');
+			}
+		push(@rv, { 'type' => $type,
+			    'ids' => \@ids,
+			    'secret' => $eff->{'secret'},
+			    'file' => $eff->{'file'},
+			    'name' => $n->{'name'},
+			    'raw' => $n,
+			    'confile' => $n->{'file'},
+			    'idx' => scalar(@rv) });
+		}
+	}
+return @rv;
+}
+
+# save_swanctl_secret(&secret)
+sub save_swanctl_secret
+{
+my ($s) = @_;
+my $n = $s->{'raw'} || &error("save_swanctl_secret: no raw section");
+my $tree = &get_swanctl_config();
+# Re-find by name so line numbers are current.
+my $fresh;
+foreach my $sec (&swanctl_sections($tree, 'secrets')) {
+	($fresh) = grep { $_->{'name'} eq $n->{'name'} } @{$sec->{'members'} || []};
+	last if ($fresh);
+	}
+$fresh ||= $n;
+
+my @want = ( [ 'secret', $s->{'secret'} ], [ 'file', $s->{'file'} ] );
+my @ids = @{$s->{'ids'} || []};
+if (@ids == 1) {
+	push(@want, [ 'id', $ids[0] ]);
+	}
+else {
+	for (my $i = 0; $i < @ids; $i++) { push(@want, [ 'id-'.($i+1), $ids[$i] ]); }
+	}
+# Remove any id keys we are no longer using, so shrinking the list does not leave
+# orphans behind.
+my %keep = map { $_->[0] => 1 } @want;
+foreach my $m (@{$fresh->{'members'} || []}) {
+	next if ($m->{'section'} || !defined($m->{'name'}));
+	next if ($m->{'name'} !~ /^id(-\d+)?$/ || $keep{$m->{'name'}});
+	push(@want, [ $m->{'name'}, undef ]);
+	}
+
+my $changed = 0;
+foreach my $w (@want) {
+	my ($k, $v) = @$w;
+	$v = undef if (defined($v) && $v eq '');
+	my $node = &swanctl_walk($fresh, [ $k ]);
+	if (!defined($v)) {
+		if ($node && !$node->{'section'}) { &delete_node($node, $tree); $changed++; }
+		next;
+		}
+	if ($node && !$node->{'section'}) {
+		next if ($node->{'value'} eq $v);
+		$node->{'value'} = $v;
+		&save_node($node);
+		$changed++;
+		next;
+		}
+	my $new = { 'name' => $k, 'value' => $v, 'section' => 0, 'parent' => $fresh,
+		    'file' => $fresh->{'file'}, 'indent' => $fresh->{'indent'}."\t",
+		    'path' => [ @{$fresh->{'path'}}, $k ] };
+	&create_node($fresh, $new, $tree);
+	push(@{$fresh->{'members'}}, $new);
+	$changed++;
+	}
+&secure_secrets_file($fresh->{'file'});
+return $changed ? 1 : 0;
+}
+
+# create_swanctl_secret(&secret)
+sub create_swanctl_secret
+{
+my ($s) = @_;
+my $file = $config{'swanctl_addfile'} || $config{'swanctl_conf'};
+my $dir = $file; $dir =~ s{/[^/]*$}{};
+-d $dir || &make_dir($dir, 0750);
+if (!-e $file) {
+	&open_lock_tempfile(my $fh, ">$file");
+	&print_tempfile($fh, "# Created by remotSwan\n");
+	&close_tempfile($fh);
+	}
+my $tree = &parse_swanctl($file);
+my ($sec) = &swanctl_sections($tree, 'secrets');
+if (!$sec) {
+	my $lref = &read_file_lines($file);
+	push(@$lref, "secrets {", "}");
+	&flush_file_lines($file);
+	$tree = &parse_swanctl($file);
+	($sec) = &swanctl_sections($tree, 'secrets');
+	}
+my $prefix = $swanctl_sec_types{$s->{'type'}} || &error("unknown secret type");
+my $name = $s->{'name'} || $prefix."-".&swanctl_secret_suffix($prefix);
+
+# Render and splice once -- same reason as create_swanctl_tunnel.
+my @lines = ("\t".$name." {");
+push(@lines, "\t\tsecret = ".$s->{'secret'}) if ($s->{'secret'} ne '');
+push(@lines, "\t\tfile = ".$s->{'file'}) if ($s->{'file'} ne '');
+my @ids = @{$s->{'ids'} || []};
+if (@ids == 1) {
+	push(@lines, "\t\tid = ".$ids[0]);
+	}
+else {
+	for (my $i = 0; $i < @ids; $i++) { push(@lines, "\t\tid-".($i+1)." = ".$ids[$i]); }
+	}
+push(@lines, "\t}");
+my $lref = &read_file_lines($file);
+splice(@$lref, $sec->{'eline'}, 0, @lines);
+&flush_file_lines($file);
+&secure_secrets_file($file);
+return 1;
+}
+
+# swanctl_secret_suffix(prefix)
+# A free section name, since suffixes are arbitrary but must be unique.
+sub swanctl_secret_suffix
+{
+my ($prefix) = @_;
+my %used = map { $_->{'name'} => 1 } &list_swanctl_secrets();
+for (my $i = 1; ; $i++) {
+	return $i if (!$used{$prefix."-".$i});
+	}
+}
+
+# delete_swanctl_secret(&secret)
+sub delete_swanctl_secret
+{
+my ($s) = @_;
+my $tree = &get_swanctl_config();
+my $fresh;
+foreach my $sec (&swanctl_sections($tree, 'secrets')) {
+	($fresh) = grep { $_->{'name'} eq $s->{'name'} } @{$sec->{'members'} || []};
+	last if ($fresh);
+	}
+$fresh || &error($text{'sec_egone'});
+&delete_node($fresh, $tree);
+return 1;
+}
+
+# ---------------------------------------------------------------------------
 # Status / control
 # ---------------------------------------------------------------------------
 
