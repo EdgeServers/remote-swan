@@ -5,3 +5,4 @@ test
 EXCLUDE
 NOTES.md
 sample
+make-dist.sh
