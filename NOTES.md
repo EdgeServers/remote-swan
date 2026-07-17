@@ -274,3 +274,35 @@ points at AppArmor unless you read the audit log.
 * Any Phase 9 netns testing that points STRONGSWAN_CONF or a swanctl config root at /tmp
   will hit this. Either put test configs under /etc/swanctl/, or set the profile to
   complain mode for the test run (`aa-complain /usr/sbin/swanctl`).
+
+---
+
+## 7. End-to-end validation against charon (Phase 4/5 gate)
+
+A tunnel created through `save_tunnel.cgi` on the swanctl backend, written to
+`/etc/swanctl/conf.d/remotswan.conf`, loaded by charon's OWN parser and read back:
+
+```
+$ swanctl --load-conns
+loaded connection 'hq-branch'
+successfully loaded 1 connections, 0 unloaded
+
+$ swanctl --list-conns
+hq-branch: IKEv2, no reauthentication, rekeying every 14400s
+  local:  192.0.2.1        remote: 198.51.100.5
+  local pre-shared key authentication:   id: hq.example.com
+  remote pre-shared key authentication:  id: branch.example.com
+  hq-branch: TUNNEL, rekeying every 3600s
+    local:  10.1.0.0/16    remote: 10.2.0.0/16
+```
+
+Everything round-trips: `version = 2` → IKEv2, `rekey_time = 4h` → 14400s (charon's own
+arithmetic confirming the duration handling), both auth rounds, both traffic selectors.
+The child's "rekeying every 3600s" is charon's default, correctly left unset by the UI.
+
+This matters because every other test in the suite has my parser checking my writer, which
+is circular. This is the first evidence that what remotSwan emits is what strongSwan reads.
+
+Note: charon displays IDs without the leading `@` (`hq.example.com`, not
+`@hq.example.com`). That is display normalisation -- `@` only means "this is an FQDN
+identity, do not resolve it" -- and the file still holds the `@` form. Not a fidelity bug.
