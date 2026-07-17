@@ -354,6 +354,24 @@ return ( ) if (!defined($s));
 return grep { $_ ne '' } split(/[\s,]+/, $s);
 }
 
+# valid_tunnel_name(name)
+# Returns the name if it is a tunnel that actually exists in the configuration, or errors.
+#
+# This is the command-injection guard for up.cgi / down.cgi, where the name reaches
+# `ipsec auto --up <name>` and `swanctl --initiate --child <name>`. It is an ALLOW-LIST:
+# the value must match a connection we parsed out of the config file, not merely look
+# harmless. The stock module does the same (ipsec/up.cgi:11-16) and it is the right call --
+# quotemeta alone protects the shell but would still happily pass an attacker-chosen
+# argument to the daemon.
+sub valid_tunnel_name
+{
+my ($name) = @_;
+defined($name) && $name ne '' || &error($text{'up_ename'});
+my %ok = map { $_->{'name'}, 1 } grep { $_->{'kind'} ne 'default' } &list_tunnels();
+$ok{$name} || &error($text{'up_ename'});
+return $name;
+}
+
 # tunnel_summary(&tunnel, side)
 # Short "addr [id]" description of one end, for the tunnel list.
 sub tunnel_summary

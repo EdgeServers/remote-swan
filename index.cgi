@@ -70,6 +70,10 @@ else {
 			&text('banner_bothwarn',
 			      "<tt>".&html_escape($ou ? $ou->{'id'} : '?')."</tt>",
 			      &backend_label($other));
+		if ($access{'control'}) {
+			$msg .= " ".&ui_link("fix_conflict.cgi?backend=".&urlize($other),
+					     $text{'banner_fix'});
+			}
 		}
 	elsif ($conflict eq 'both_idle') {
 		$msg .= "<br><br>\n".$text{'banner_bothidle'};
@@ -127,6 +131,68 @@ if ($backend && $access{'tunnels'}) {
 			  $text{'index_hremote'}, $text{'index_hrts'},
 			  $text{'index_hauth'}, $text{'index_hstatus'} ],
 			100, \@rows, undef, 0, undef, $text{'index_notunnels'});
+		}
+	}
+
+# ---------------------------------------------------------------------------
+# Options and service control
+# ---------------------------------------------------------------------------
+
+if ($backend) {
+	my @icons;
+	if ($access{'tunnels'}) {
+		push(@icons, [ "list_sas.cgi", $text{'index_sas'}, "images/status.gif" ]);
+		}
+	if ($access{'secrets'}) {
+		push(@icons, [ "list_secrets.cgi", $text{'index_secrets'},
+			       "images/secrets.gif" ]);
+		}
+	if ($access{'certs'}) {
+		push(@icons, [ "list_certs.cgi", $text{'index_certs'}, "images/certs.gif" ]);
+		}
+	if (@icons) {
+		print &ui_subheading($text{'index_options'});
+		print &ui_grid_table([ map { &ui_link($_->[0],
+					     &ui_img($_->[2], $_->[1], 32, 32)."<br>".$_->[1]) }
+				       @icons ], 4, 100,
+				     [ map { "width=25% align=center" } @icons ]);
+		}
+
+	my $running = &is_running();
+	my @b;
+	if ($access{'apply'}) {
+		# Non-disruptive: reloads config, established SAs survive.
+		push(@b, [ "apply.cgi", $text{'index_apply'}, $text{'index_applydesc'} ])
+			if ($running);
+		}
+	if ($access{'control'}) {
+		if ($running) {
+			# Disruptive, and labelled as such -- this is NOT apply.
+			push(@b, [ "restart.cgi", $text{'index_restart'},
+				   $text{'index_restartdesc'} ]);
+			push(@b, [ "stop.cgi", $text{'index_stop'}, $text{'index_stopdesc'} ]);
+			}
+		else {
+			push(@b, [ "start.cgi", $text{'index_start'},
+				   $text{'index_startdesc'} ]);
+			}
+		}
+	if (@b) {
+		print &ui_hr();
+		print &ui_buttons_start();
+		foreach my $b (@b) {
+			print &ui_buttons_row($b->[0], $b->[1], $b->[2]);
+			}
+		# Start at boot, via the unit we actually discovered by ExecStart.
+		if ($access{'control'}) {
+			my $bs = &boot_status();
+			if ($bs) {
+				print &ui_buttons_row("bootup.cgi", $text{'index_boot'},
+					$text{'index_bootdesc'}, undef,
+					&ui_yesno_radio("boot", $bs == 2 ? 1 : 0));
+				}
+			}
+		print &ui_buttons_end();
 		}
 	}
 

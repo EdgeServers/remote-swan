@@ -210,4 +210,145 @@ sub check_writable
 &backend_conflict() eq 'error' && &error($text{'conflict_ewrite'});
 }
 
+# ---------------------------------------------------------------------------
+# Service control
+#
+# Everything goes through the `init` module rather than hand-rolled systemctl calls:
+# init::action_status already encodes the UnitFileState/is-enabled fallback dance
+# (init-lib.pl:589-604) and returns Webmin's 0/1/2 convention, which bootup.cgi expects.
+# ---------------------------------------------------------------------------
+
+# unit_action_name([backend])
+# The name to hand to init::*_action for a backend's unit, e.g. 'strongswan-starter'.
+# Derived from the unit we actually discovered by ExecStart, never guessed.
+sub unit_action_name
+{
+my ($b) = @_;
+$b ||= &detect_backend();
+my $u = &find_unit_by_kind($b) || return undef;
+my $n = $u->{'id'};
+$n =~ s/\.service$//;
+return $n;
+}
+
+# start_backend([backend]) / stop_backend / restart_backend
+# Each returns (ok, output).
+sub start_backend
+{
+my ($b) = @_;
+my $n = &unit_action_name($b) || return (0, $text{'ctl_enounit'});
+&foreign_require("init", "init-lib.pl");
+&before_start();
+my ($ok, $out) = &init::start_action($n);
+return ($ok, $out) if (!$ok);
+my $err = &after_start();
+return $err ? (0, $out."\n".$err) : (1, $out);
+}
+
+sub stop_backend
+{
+my ($b) = @_;
+my $n = &unit_action_name($b) || return (0, $text{'ctl_enounit'});
+&foreign_require("init", "init-lib.pl");
+return &init::stop_action($n);
+}
+
+sub restart_backend
+{
+my ($b) = @_;
+my $n = &unit_action_name($b) || return (0, $text{'ctl_enounit'});
+&foreign_require("init", "init-lib.pl");
+&before_start();
+my ($ok, $out) = &init::restart_action($n);
+return ($ok, $out) if (!$ok);
+my $err = &after_start();
+return $err ? (0, $out."\n".$err) : (1, $out);
+}
+
+# boot_status([backend])
+# Webmin's 0/1/2: 0 = no such action, 1 = exists but not enabled, 2 = enabled at boot.
+sub boot_status
+{
+my ($b) = @_;
+my $n = &unit_action_name($b) || return 0;
+&foreign_require("init", "init-lib.pl");
+return &init::action_status($n);
+}
+
+sub enable_backend_at_boot
+{
+my ($b) = @_;
+my $n = &unit_action_name($b) || return 0;
+&foreign_require("init", "init-lib.pl");
+return &init::enable_at_boot($n);
+}
+
+sub disable_backend_at_boot
+{
+my ($b) = @_;
+my $n = &unit_action_name($b) || return 0;
+&foreign_require("init", "init-lib.pl");
+return &init::disable_at_boot($n);
+}
+
+# ---------------------------------------------------------------------------
+# Start-time error detection
+#
+# charon validates its configuration when it LOADS, not when the process starts. So
+# `systemctl start` returning success tells you almost nothing: the daemon is up, and
+# every one of your connections may have been rejected. The stock module noticed this and
+# scanned the log after starting (ipsec-lib.pl:238-280); that idea is worth keeping.
+#
+# Two changes from the original: the grep is scoped to charon/ipsec/swanctl tags instead of
+# any line matching /error/i anywhere in syslog, and the fixed sleep(5) is replaced by
+# polling is_running() -- a fixed sleep is both too slow when it works and too short when
+# the machine is loaded.
+# ---------------------------------------------------------------------------
+
+# before_start()
+# Remember where each log file ends, so after_start only looks at what is new.
+sub before_start
+{
+@ipsec_logfiles = ( $config{'logfile'} );
+if (&foreign_check("syslog")) {
+	&foreign_require("syslog", "syslog-lib.pl");
+	my $conf = &syslog::get_config();
+	foreach my $c (@$conf) {
+		push(@ipsec_logfiles, $c->{'file'})
+			if ($c->{'file'} && -f $c->{'file'});
+		}
+	}
+@ipsec_logfiles = grep { $_ && -r $_ } &unique(@ipsec_logfiles);
+@ipsec_logfile_sizes = map { my @st = stat($_); $st[7] } @ipsec_logfiles;
+}
+
+# after_start()
+# Returns an HTML error string describing any new charon errors, or undef.
+sub after_start
+{
+# Wait for the daemon to come up rather than sleeping a fixed 5 seconds.
+for (my $i = 0; $i < 20; $i++) {
+	last if (&is_running());
+	select(undef, undef, undef, 0.5);
+	}
+my @errs;
+for (my $i = 0; $i < @ipsec_logfiles; $i++) {
+	open(my $fh, "<", $ipsec_logfiles[$i]) || next;
+	seek($fh, $ipsec_logfile_sizes[$i], 0);
+	while(my $l = <$fh>) {
+		$l =~ s/\r|\n//g;
+		# Only charon's own output, and only real failures. The stock module
+		# matched /ipsec/i && /error/i across all of syslog, which picks up
+		# unrelated noise on a busy box.
+		next if ($l !~ /\b(charon|ipsec|swanctl|starter)\b/i);
+		next if ($l !~ /\b(error|failed|unable|invalid|rejected|no config)\b/i);
+		$l =~ s/^(\S+)\s+(\d+)\s+(\d+:\d+:\d+)\s+(\S+)\s+//;
+		push(@errs, $l);
+		}
+	close($fh);
+	}
+return undef if (!@errs);
+return &text('ctl_elog', "<pre>".&html_escape(join("\n", @errs))."</pre>");
+}
+
 1;

@@ -179,3 +179,58 @@ log_modify_tunnel=Modified tunnel $1
 log_delete_tunnel=Deleted tunnel $1
 
 banner_noconfig=This module's own configuration ($1) is missing, so it does not know where to find StrongSwan and cannot detect anything. This happens when a module is installed by hand (a symlink or a git checkout) rather than through Webmin, which skips the step that copies the right config-&lt;os&gt; file into place. Run $2 for this module, or re-install it via Webmin > Webmin Configuration > Webmin Modules.
+
+up_title=Bring tunnel up
+down_title=Take tunnel down
+up_cmd=Running $1 ..
+up_ecannot=You are not allowed to bring tunnels up or down
+up_ename=That tunnel does not exist in the current configuration.
+
+ctl_ecannot=You are not allowed to control the IPsec service
+ctl_enounit=No systemd unit could be found for the StrongSwan daemon. It may have been started outside systemd.
+ctl_elog=The daemon started, but reported errors while loading its configuration. StrongSwan validates configuration at load time, so the service being up does not mean your tunnels loaded. $1
+
+apply_err=Failed to apply configuration
+start_err=Failed to start IPsec
+stop_err=Failed to stop IPsec
+restart_err=Failed to restart IPsec
+boot_err=Failed to change boot setting
+fix_err=Failed to disable the conflicting stack
+fix_ebackend=Refusing to touch that backend: it is the one currently in use.
+fix_enotinst=That backend is not installed.
+
+banner_fix=Stop it and disable it at boot
+
+index_options=Other options
+index_sas=Live connections
+index_secrets=Secrets and keys
+index_certs=Certificates
+
+index_apply=Apply Configuration
+index_applydesc=Load the current configuration into the running daemon. Established tunnels are not interrupted.
+index_restart=Restart Daemon
+index_restartdesc=Fully restart StrongSwan. <b>This drops every established tunnel.</b> Only needed after changing strongswan.conf or plugins.
+index_start=Start IPsec
+index_startdesc=Start the StrongSwan daemon. Until it is running, no tunnels can be established.
+index_stop=Stop IPsec
+index_stopdesc=Shut down the StrongSwan daemon, dropping all tunnels.
+index_boot=Start at boot?
+index_bootdesc=Should the StrongSwan daemon be started automatically at boot time?
+
+sas_title=Live IPsec connections
+sas_stopped=The StrongSwan daemon is not running, so there are no live connections.
+sas_none=The daemon is running, but no connections are currently established.
+sas_hconn=Connection
+sas_htype=Type
+sas_hstate=State
+sas_hinfo=Details
+sas_ike=IKE SA
+sas_child=Child SA
+sas_refresh=Refresh automatically
+sas_norefresh=Stop refreshing automatically
+
+log_up=Brought up tunnel $1
+log_down=Took down tunnel $1
+log_boot=Enabled IPsec at boot
+log_unboot=Disabled IPsec at boot
+log_fixconflict=Disabled conflicting stack $1
