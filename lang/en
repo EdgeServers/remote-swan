@@ -481,3 +481,36 @@ edit_netsstroke=The legacy ipsec.conf format defines one traffic selector pair p
 save_enots=A tunnel needs at least one traffic selector pair - the networks it carries.
 save_echildname=A traffic selector pair's name must start with a letter or digit, and contain only letters, digits, dots, dashes and underscores.
 save_echilddup=Two traffic selector pairs are both named $1. Names must be unique within a tunnel, or StrongSwan keeps only one of them.
+
+edit_tphase1=Phase 1 (IKE)
+edit_tphase2=Phase 2 (IPsec)
+edit_hphase1alg=Phase 1 algorithms (IKE SA)
+
+edit_name_help=A short name for this tunnel. Used in configuration and when bringing it up or down. It cannot be changed later.
+edit_kind_help=Site-to-site joins two fixed networks; road warrior is for clients that dial in from changing addresses.
+edit_version_help=Form row: Phase 1 Encryption Scheme. IKEv2 for anything modern; IKEv1 only for old equipment.
+edit_dpddelay_help=How often to check the peer is still alive (dead peer detection). Blank uses StrongSwan's default.
+edit_addr_help=Form row: VPN Peer IP Address for this side. Use %any for a road-warrior remote, or %defaultroute for the local address the system routes out of.
+edit_id_help=Form row: DN Information, or the IKE identity. Leave on 'derive from address' unless this host is behind NAT and the peer expects its public address - then set that address here.
+edit_auth1_help=Form row: Phase 1 Authentication Method. Pre-shared key is the common choice; the key itself goes under Secrets and keys.
+edit_cert_help=Certificate file for this side, when authenticating with certificates rather than a pre-shared key. Filename within StrongSwan's certificate directory.
+edit_ca_help=CA certificate that must have signed the peer's certificate, when using certificate authentication.
+edit_auth2_help=An optional second authentication round, e.g. a certificate followed by EAP. Leave as None for a plain pre-shared-key or certificate tunnel.
+edit_pools_help=Road warrior only. The address pool clients are given an address from. Define pools under Address pools first.
+edit_sourceip_help=A virtual IP to request from the peer when this host is acting as the client. Usually left as None for a fixed site-to-site link.
+edit_ike_help=Form rows: Phase 1 Encryption + Hashing + Diffie-Hellman Group, written as one string, e.g. aes256-sha512-ecp521. DH groups: 14=modp2048, 19=ecp256, 20=ecp384, 21=ecp521. Blank uses StrongSwan's defaults.
+edit_ikestrict_help=Yes accepts only the proposals listed above. No also permits StrongSwan's built-in defaults, which may be weaker than what the form specifies.
+edit_ikerekey_help=Form row: Phase 1 Lifetime (for renegotiation). This is the rekey point - 86400 seconds is 24h. Leave 'delete IKE SA after' on Default so StrongSwan rekeys slightly ahead of the peer's hard expiry.
+edit_ikelife_help=The hard lifetime after which the IKE SA is destroyed. Leave on Default - StrongSwan sets it just beyond the rekey time. A form's single 'Lifetime' is the rekey value above, not this.
+edit_ts_local_help=Form row: your Encryption Domain - the local networks carried by the tunnel. Comma separated. A bare address means /32, so 10.0.0.5 is 10.0.0.5/32.
+edit_ts_remote_help=Form row: the peer's Encryption Domain - the remote networks reachable through the tunnel. Comma separated. A bare address means /32.
+edit_esp_help=Form rows: Phase 2 Encryption + Authentication, as one string, e.g. aes256-sha512. For No PFS, leave the Diffie-Hellman group OUT - a group here turns Perfect Forward Secrecy ON and Phase 2 will fail against a peer that has it off.
+edit_espstrict_help=Yes accepts only the ESP proposals listed. No also permits StrongSwan's defaults.
+edit_start_help=Connect immediately starts and keeps the tunnel up. Wait for traffic (trap) brings it up only when something uses it. Manual leaves it to you.
+edit_dpdaction_help=What to do when the peer stops responding: clear the tunnel, hold it, or restart it. Blank uses StrongSwan's default.
+edit_mode_help=Tunnel is normal site-to-site. Transport is host-to-host without an inner IP header. Pass and drop are policy shortcuts.
+edit_childrekey_help=Form row: Phase 2 Lifetime (for renegotiation). The rekey point for this traffic - 3600 seconds is 1h. Leave 'delete after' on Default.
+edit_childlife_help=The hard lifetime for this child SA. Leave on Default - StrongSwan derives it from the rekey time above.
+edit_netsname_help=What StrongSwan calls this child connection, and the name you give to swanctl when bringing this pair up on its own. Derived from the tunnel name if left blank.
+edit_mobike_help=MOBIKE lets an established tunnel survive a change of IP address on either end. Default leaves it to StrongSwan.
+edit_encap_help=Force UDP encapsulation even when no NAT is detected. Needed occasionally when a firewall between the peers blocks raw ESP. Default leaves it to StrongSwan.
