@@ -19,7 +19,14 @@ my ($uver, $kver) = &get_strongswan_version();
 # fact, and getting it wrong means editing a config nothing reads.
 # ---------------------------------------------------------------------------
 
-if (!$backend) {
+if (!&module_configured()) {
+	# The module's own config was never installed, so every path is undef and
+	# detection cannot work. Say that, rather than blaming StrongSwan.
+	print &ui_alert_box(&text('banner_noconfig',
+				  "<tt>$module_config_directory/config</tt>",
+				  "<tt>copyconfig.pl</tt>"), 'danger');
+	}
+elsif (!$backend) {
 	# Neither stack installed.
 	print &ui_alert_box(&text('banner_none', "<tt>/etc/webmin/$module_name</tt>"),
 			    'warn');

@@ -45,6 +45,22 @@ return $detect_backend_cache = 'stroke'  if ($s{'stroke'}->{'installed'});
 return $detect_backend_cache = undef;
 }
 
+# module_configured()
+# True if this module's own settings were ever installed.
+#
+# %config comes from $config_directory/<module>/config, which Webmin populates at install
+# time by running copyconfig.pl to pick the right config-<os> file. A module dropped into
+# place by hand -- a symlink, a git checkout, a clone -- never gets that step, and
+# init_config() has no fallback to the module's own config-<os>. %config is then simply
+# EMPTY: every path is undef, so has_command(undef) fails, and detection concludes
+# "StrongSwan is not installed" on a box where it plainly is.
+#
+# That misdiagnosis is worse than an error, so name the real cause.
+sub module_configured
+{
+return $config{'ipsec_cmd'} || $config{'swanctl_cmd'} ? 1 : 0;
+}
+
 # backend_label(backend)
 # Human-readable name for a backend.
 sub backend_label

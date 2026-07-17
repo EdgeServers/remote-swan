@@ -177,3 +177,5 @@ auth_xauth=XAuth
 log_create_tunnel=Created tunnel $1
 log_modify_tunnel=Modified tunnel $1
 log_delete_tunnel=Deleted tunnel $1
+
+banner_noconfig=This module's own configuration ($1) is missing, so it does not know where to find StrongSwan and cannot detect anything. This happens when a module is installed by hand (a symlink or a git checkout) rather than through Webmin, which skips the step that copies the right config-&lt;os&gt; file into place. Run $2 for this module, or re-install it via Webmin > Webmin Configuration > Webmin Modules.
