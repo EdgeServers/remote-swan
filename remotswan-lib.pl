@@ -135,6 +135,46 @@ my $b = &load_backend() || return ( );
 return $b eq 'swanctl' ? &swanctl_list_sas() : &stroke_list_sas();
 }
 
+# save_tunnel(&tunnel)
+# Writes an existing tunnel back. Returns 1 if anything changed, 0 if it was a no-op.
+sub save_tunnel
+{
+my ($t) = @_;
+my $b = &load_backend($t->{'backend'}) || &error($text{'edit_ebackend'});
+return $b eq 'swanctl' ? &save_swanctl_tunnel($t) : &save_stroke_tunnel($t);
+}
+
+# create_tunnel(&tunnel)
+sub create_tunnel
+{
+my ($t) = @_;
+my $b = &load_backend($t->{'backend'}) || &error($text{'edit_ebackend'});
+return $b eq 'swanctl' ? &create_swanctl_tunnel($t) : &create_stroke_tunnel($t);
+}
+
+# delete_tunnel(&tunnel)
+sub delete_tunnel
+{
+my ($t) = @_;
+my $b = &load_backend($t->{'backend'}) || &error($text{'edit_ebackend'});
+return $b eq 'swanctl' ? &delete_swanctl_tunnel($t) : &delete_stroke_tunnel($t);
+}
+
+# apply_config()
+# Loads the current configuration into the running daemon. Returns an error string, or
+# undef on success.
+#
+# This is deliberately NOT a restart. `swanctl --load-all` and `ipsec reload` both apply
+# config without tearing down established SAs. The stock module labels its button "Apply
+# Configuration" but calls /etc/init.d/ipsec restart (ipsec/index.cgi:118), dropping every
+# tunnel on the box -- a genuinely surprising thing for an "apply" button to do.
+sub apply_config
+{
+my $b = &load_backend() || return $text{'edit_ebackend'};
+return 0 if (!&is_running());     # nothing loaded, nothing to reload
+return $b eq 'swanctl' ? &swanctl_apply_config() : &stroke_apply_config();
+}
+
 # tunnel_status(name, &sas)
 # 'up' | 'connecting' | 'down'
 sub tunnel_status
@@ -143,6 +183,89 @@ my ($name, $sas) = @_;
 my $b = &load_backend() || return 'down';
 return $b eq 'swanctl' ? &swanctl_tunnel_status($name, $sas)
 		       : &stroke_tunnel_status($name, $sas);
+}
+
+# Auth methods offered in the editor. 'psk' and 'pubkey' are the site-to-site staples;
+# the eap-* and xauth entries are what make a road-warrior connection work.
+@auth_methods = ( [ 'psk', 'auth_psk' ],
+		  [ 'pubkey', 'auth_pubkey' ],
+		  [ 'eap-mschapv2', 'auth_eapmschap' ],
+		  [ 'eap-radius', 'auth_eapradius' ],
+		  [ 'eap-tls', 'auth_eaptls' ],
+		  [ 'xauth', 'auth_xauth' ] );
+
+# auth_options()
+# [ value, label ] pairs for a ui_select of auth methods.
+sub auth_options
+{
+return ( [ '', $text{'auth_none'} ],
+	 map { [ $_->[0], $text{$_->[1]} ] } @auth_methods );
+}
+
+# inherited_note(&tunnel, key)
+# If a directive's effective value came from `also=` or `conn %default` rather than the
+# tunnel itself, return a note saying so. The editor shows inherited values so the user
+# sees what is actually in effect, but they must be visibly distinct: saving one back as
+# the tunnel's own directive would silently detach it from its defaults.
+sub inherited_note
+{
+my ($t, $key) = @_;
+my $src = $t->{'inherited'}->{$key};
+return "" if (!$src);
+return " <font color=#888888><i>(".&text('edit_inherited',
+					 &html_escape($src)).")</i></font>";
+}
+
+# validate_subnet(str)
+# Returns an error string, or undef if the CIDR is valid.
+#
+# StrongSwan is dual-stack. The stock module's save.cgi validates with `$2 <= 32`, which
+# silently rejects every IPv6 subnet -- do not inherit that.
+sub validate_subnet
+{
+my ($s) = @_;
+$s =~ s/^\s+|\s+$//g;
+return undef if ($s eq '');
+my ($addr, $mask) = $s =~ m{^([^/]+)(?:/(\d+))?$};
+return &text('edit_esubnet', &html_escape($s)) if (!defined($addr));
+if (&check_ip6address($addr)) {
+	return &text('edit_emask6', &html_escape($s))
+		if (defined($mask) && $mask > 128);
+	return undef;
+	}
+if (&check_ipaddress($addr)) {
+	return &text('edit_emask4', &html_escape($s))
+		if (defined($mask) && $mask > 32);
+	return undef;
+	}
+return &text('edit_esubnet', &html_escape($s));
+}
+
+# validate_endpoint(str)
+# An endpoint may be an IP, a hostname, or one of strongSwan's magic tokens.
+sub validate_endpoint
+{
+my ($s) = @_;
+$s =~ s/^\s+|\s+$//g;
+return undef if ($s eq '' || $s =~ /^%(any|defaultroute)$/i);
+return undef if (&check_ipaddress($s) || &check_ip6address($s));
+# Something built only of digits and dots was meant to be an IPv4 address, and did not
+# pass check_ipaddress above. Treat it as the typo it is rather than accepting it as a
+# hostname -- it is syntactically a legal name, but charon would only fail to resolve it
+# much later, at config-load time.
+return &text('edit_eendpoint', &html_escape($s)) if ($s =~ /^[\d.]+$/);
+# Otherwise a hostname is legal; charon resolves it at load time.
+return undef if ($s =~ /^[A-Za-z0-9]([A-Za-z0-9\-\.]*[A-Za-z0-9])?$/);
+return &text('edit_eendpoint', &html_escape($s));
+}
+
+# split_list(str)
+# Splits a comma/whitespace separated UI field into a clean list.
+sub split_list
+{
+my ($s) = @_;
+return ( ) if (!defined($s));
+return grep { $_ ne '' } split(/[\s,]+/, $s);
 }
 
 # tunnel_summary(&tunnel, side)

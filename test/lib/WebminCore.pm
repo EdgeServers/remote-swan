@@ -3,7 +3,8 @@
 package WebminCore;
 require Exporter; our @ISA = qw(Exporter);
 our @EXPORT = qw(has_command backquote_command read_file_lines flush_file_lines read_file
-                 text error init_config html_escape urlize ui_text_color);
+                 text error init_config html_escape urlize ui_text_color
+                 check_ipaddress check_ip6address backquote_logged lock_file unlock_file);
 sub import { WebminCore->export_to_level(1, @_); }
 sub has_command { my ($c)=@_; return undef if !$c;
   return -x $c ? $c : undef if $c =~ m!/!;
@@ -20,6 +21,19 @@ sub read_file_lines { my ($f,$ro)=@_; return $FLC{$f} if $FLC{$f};
 sub flush_file_lines { my ($f)=@_; my @fs = $f ? ($f) : keys %FLC;
   for my $x (@fs){ next if !$FLC{$x}; open(my $fh,">",$x) or next;
     print $fh join("\n",@{$FLC{$x}}),"\n"; close($fh); delete $FLC{$x}; } }
+sub check_ipaddress {
+  my ($a)=@_; return 0 if !defined $a;
+  return 0 if $a !~ /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/;
+  return $1<256 && $2<256 && $3<256 && $4<256 ? 1 : 0; }
+sub check_ip6address {   # mirrors webmin's: hex groups, optional :: compression
+  my ($a)=@_; return 0 if !defined $a || $a !~ /:/;
+  return 0 if $a =~ /:::/ || ($a =~ tr/:/:/) > 7;
+  my $dc = () = $a =~ /::/g; return 0 if $dc > 1;
+  my @g = split(/:/, $a, -1);
+  for (@g) { next if $_ eq ''; return 0 if !/^[0-9a-fA-F]{1,4}$/; }
+  return 1; }
+sub backquote_logged { my ($c)=@_; return `$c`; }
+sub lock_file { 1; } sub unlock_file { 1; }
 sub init_config { 1; }   # the real one needs root (miniserv.conf is 0600)
 sub html_escape { my ($s)=@_; $s =~ s/&/&amp;/g; $s =~ s/</&lt;/g; $s =~ s/>/&gt;/g; return $s; }
 sub urlize { my ($s)=@_; $s =~ s/([^A-Za-z0-9])/sprintf("%%%02X",ord($1))/ge; return $s; }

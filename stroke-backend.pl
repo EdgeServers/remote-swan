@@ -571,6 +571,58 @@ foreach my $ln (sort { $b <=> $a } @del) {
 return 1;
 }
 
+# create_stroke_tunnel(&tunnel)
+# Appends a new conn to ipsec.conf.
+sub create_stroke_tunnel
+{
+my ($t) = @_;
+my $file = $config{'ipsec_conf'};
+my $v = &canonical_to_stroke($t);
+my $lref = &read_file_lines($file);
+push(@$lref, "") if (@$lref && $lref->[$#$lref] =~ /\S/);
+push(@$lref, "conn ".$t->{'name'});
+# Emit in a stable, human-sensible order rather than hash order, so a generated conn
+# reads like a hand-written one. Anything not listed follows, sorted.
+my @order = qw(also keyexchange left leftid leftsubnet leftauth leftauth2 leftcert
+	       leftca leftsourceip right rightid rightsubnet rightauth rightauth2
+	       rightcert rightca rightsourceip type ike esp ikelifetime keylife
+	       rekeymargin rekeyfuzz dpdaction dpddelay dpdtimeout mobike forceencaps
+	       auto);
+my %seen;
+foreach my $k (@order, sort keys %$v) {
+	next if ($seen{$k}++);
+	next if (!defined($v->{$k}) || $v->{$k} eq '');
+	push(@$lref, "\t".$k."=".&stroke_quote($v->{$k}));
+	}
+&flush_file_lines($file);
+return 1;
+}
+
+# delete_stroke_tunnel(&tunnel)
+# Removes a conn's own lines. Comments immediately above the conn header are left alone:
+# they may belong to the conn, but they may equally be a section banner for what follows,
+# and guessing wrong destroys the user's notes. Leaving a stray comment is recoverable;
+# eating one is not.
+sub delete_stroke_tunnel
+{
+my ($t) = @_;
+my $sect = $t->{'raw'} || &error("delete_stroke_tunnel: no raw section");
+my $lref = &read_file_lines($sect->{'file'});
+splice(@$lref, $sect->{'line'}, $sect->{'eline'} - $sect->{'line'} + 1);
+&flush_file_lines($sect->{'file'});
+return 1;
+}
+
+# stroke_apply_config()
+# `ipsec reload` re-reads ipsec.conf without dropping established SAs. `ipsec restart`
+# would drop every tunnel on the box; that belongs behind a clearly-labelled Restart
+# button, not an Apply.
+sub stroke_apply_config
+{
+my $out = &backquote_logged("$config{'ipsec_cmd'} reload 2>&1");
+return $? ? "<pre>".&html_escape($out)."</pre>" : undef;
+}
+
 # stroke_quote(value)
 # ipsec.conf needs quotes around values containing whitespace.
 sub stroke_quote
