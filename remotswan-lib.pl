@@ -554,6 +554,111 @@ $name =~ /^[A-Za-z0-9][A-Za-z0-9_.\-]*$/ || &error($text{'pool_ename'});
 return $name;
 }
 
+# ---------------------------------------------------------------------------
+# Raw configuration files
+#
+# Same rule as the certificate directories: an explicit ALLOW-LIST, never a path taken
+# from %in. The raw editor writes as root, so "which file?" coming from the request would
+# be an arbitrary-file-write primitive. The stock module's export.cgi does exactly that
+# (it writes to $in{'file'} verbatim); this module does not.
+# ---------------------------------------------------------------------------
+
+# raw_files()
+# ( { 'key' => 'ipsec_conf', 'path' => '/etc/ipsec.conf', 'desc' => '..',
+#     'secret' => 0 }, ... ) for the current backend.
+sub raw_files
+{
+my $b = &detect_backend() || return ( );
+my @rv;
+if ($b eq 'swanctl') {
+	push(@rv, { 'key' => 'swanctl_conf', 'path' => $config{'swanctl_conf'},
+		    'desc' => $text{'raw_fswanctl'}, 'secret' => 1 });
+	foreach my $f (sort glob($config{'swanctl_dir'}."/conf.d/*.conf")) {
+		# conf.d fragments can hold secrets{} blocks too.
+		push(@rv, { 'key' => 'confd:'.$f, 'path' => $f,
+			    'desc' => &text('raw_fconfd', &html_escape($f)), 'secret' => 1 });
+		}
+	}
+else {
+	push(@rv, { 'key' => 'ipsec_conf', 'path' => $config{'ipsec_conf'},
+		    'desc' => $text{'raw_fipsec'}, 'secret' => 0 });
+	push(@rv, { 'key' => 'ipsec_secrets', 'path' => $config{'ipsec_secrets'},
+		    'desc' => $text{'raw_fsecrets'}, 'secret' => 1 });
+	}
+push(@rv, { 'key' => 'strongswan_conf', 'path' => $config{'strongswan_conf'},
+	    'desc' => $text{'raw_fstrongswan'}, 'secret' => 0 });
+return grep { $_->{'path'} && -e $_->{'path'} } @rv;
+}
+
+# raw_file_by_key(key)
+# Resolves a key from %in to a file, or errors. The key must name an entry raw_files()
+# actually produced -- nothing from the request reaches the filesystem.
+sub raw_file_by_key
+{
+my ($key) = @_;
+defined($key) && $key ne '' || &error($text{'raw_efile'});
+my ($f) = grep { $_->{'key'} eq $key } &raw_files();
+$f || &error($text{'raw_efile'});
+# A file that may contain key material needs the secrets right on top of the raw right.
+if ($f->{'secret'} && $access{'secrets'} != 2) {
+	&error($text{'raw_esecret'});
+	}
+return $f;
+}
+
+# check_raw_syntax(&file, path)
+# Parses a candidate config file. Returns an error string, or undef.
+#
+# charon validates configuration when it LOADS, not when it starts, so a broken file does
+# not announce itself: the daemon comes up fine and the tunnel simply is not there. Better
+# to refuse the save while the user is still looking at the textarea that caused it.
+sub check_raw_syntax
+{
+my ($f, $path) = @_;
+my $b = &detect_backend();
+&load_backend($b);
+
+# strongswan.conf uses the same nested-brace grammar as swanctl.conf, whichever backend
+# is in use, so it is parsed with the swanctl parser regardless.
+if ($f->{'key'} eq 'strongswan_conf' || $b eq 'swanctl') {
+	if (!defined(&parse_swanctl)) {
+		do './swanctl-parse-lib.pl';
+		return &text('raw_eparse', "$@") if ($@);
+		}
+	my $tree = eval { &parse_swanctl($path) };
+	return &text('raw_eparse', &html_escape("$@")) if ($@);
+	return &text('raw_eparse', $text{'raw_enothing'}) if (!$tree);
+	# Braces must balance, or the parser has silently swallowed the rest of the file.
+	my $txt = &read_file_contents($path);
+	my $o = ($txt =~ tr/{/{/); my $c = ($txt =~ tr/}/}/);
+	return &text('raw_ebraces', $o, $c) if ($o != $c);
+	return undef;
+	}
+
+# ipsec.secrets has no structure worth checking beyond what the parser tolerates.
+return undef if ($f->{'key'} eq 'ipsec_secrets');
+
+# ipsec.conf: every non-blank line must be a section header or an indented directive.
+my $lref = &read_file_lines($path, 1);
+my $lnum = 0;
+my $sect = 0;
+foreach my $l (@$lref) {
+	$lnum++;
+	my $s = $l;
+	$s =~ s/#.*$//;
+	next if ($s !~ /\S/);
+	if ($s =~ /^\s*(conn|config|ca)\s+\S/) { $sect = 1; next; }
+	next if ($s =~ /^\s*include\s+\S/);
+	if ($s =~ /^\s+[^=\s]+\s*=/) {
+		# A directive before any section header belongs to nothing.
+		return &text('raw_eorphan', $lnum) if (!$sect);
+		next;
+		}
+	return &text('raw_eline', $lnum, "<tt>".&html_escape($l)."</tt>");
+	}
+return undef;
+}
+
 # valid_tunnel_name(name)
 # Returns the name if it is a tunnel that actually exists in the configuration, or errors.
 #

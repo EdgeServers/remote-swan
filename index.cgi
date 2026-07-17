@@ -132,6 +132,17 @@ if ($backend && $access{'tunnels'}) {
 			  $text{'index_hauth'}, $text{'index_hstatus'} ],
 			100, \@rows, undef, 0, undef, $text{'index_notunnels'});
 		}
+
+	if ($access{'tunnels'} == 2) {
+		print &ui_link("edit_tunnel.cgi?new=1", $text{'index_addtun'}),
+		      "&nbsp;&nbsp;\n";
+		print &ui_link("import_form.cgi", $text{'import_link'}),"\n";
+		# Only worth offering when there is actually something to convert AND
+		# somewhere to convert it to.
+		if ($backend eq 'stroke' && $s{'swanctl'}->{'installed'} && @tunnels) {
+			print "<br>",&ui_link("convert.cgi", $text{'conv_link'}),"\n";
+			}
+		}
 	}
 
 # ---------------------------------------------------------------------------
@@ -153,6 +164,9 @@ if ($backend) {
 	# Only offered on swanctl -- ipsec.conf has no pools section to manage.
 	if ($access{'pools'} && &pools_supported()) {
 		push(@icons, [ "list_pools.cgi", $text{'index_pools'}, "images/pool.gif" ]);
+		}
+	if ($access{'raw'}) {
+		push(@icons, [ "edit_raw.cgi", $text{'index_raw'}, "images/config.gif" ]);
 		}
 	if (@icons) {
 		print &ui_subheading($text{'index_options'});

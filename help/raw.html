@@ -1,0 +1,27 @@
+<header>Editing configuration files directly</header>
+
+This page hands you a StrongSwan configuration file in a text box. It is turned off by
+default, and granted per user under Webmin Users.
+
+<h3>Why it exists</h3>
+
+This module does not model every StrongSwan option &mdash; there are a lot of them, and
+most are rarely needed. Rather than pretend otherwise, it lets you set the rest by hand.
+Anything you write here that the module does not understand is preserved: the tunnel
+editor lists such settings on its <i>Advanced</i> tab and never touches them.
+
+<h3>What is checked</h3>
+
+Only that the file parses, and that its braces balance. StrongSwan validates configuration
+when it <i>loads</i> it, not when the daemon starts &mdash; so a file that is merely
+syntactically broken produces a daemon that starts perfectly and a tunnel that silently
+does not exist. Checking here means you find out while you are still looking at the text
+you just typed.
+
+A file that parses can still describe a VPN that does not work. Nothing here checks that.
+
+<h3>Secrets</h3>
+
+Files that can contain keys &mdash; <tt>ipsec.secrets</tt>, and swanctl files with a
+<tt>secrets</tt> block &mdash; also require permission to view secrets. Editing them here
+rewrites them with owner-only permissions, as StrongSwan expects.

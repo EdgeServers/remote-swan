@@ -276,6 +276,9 @@ else {
 	print &ui_form_end();
 	}
 
+print "<p>",&ui_link("export.cgi?name=".&urlize($t->{'name'})."&show=1",
+		     $text{'export_link'}),"</p>\n" if (!$new && $access{'tunnels'});
+
 &ui_print_footer("", $text{'index_return'});
 
 # tunnel_status_link(&tunnel)

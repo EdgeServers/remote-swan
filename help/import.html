@@ -1,0 +1,25 @@
+<header>Importing and exporting tunnels</header>
+
+<h3>Export</h3>
+
+Exports a tunnel exactly as it appears in the configuration file &mdash; its own lines,
+comments included &mdash; not this module's rendering of it. What you get is what is
+actually configured.
+
+<h3>Import</h3>
+
+Paste or upload a fragment in the format this system uses. It is parsed before anything is
+written, so a fragment that does not parse cannot leave your configuration broken.
+
+If any tunnel in the fragment has a name that already exists, <b>nothing</b> is imported.
+Importing half of a fragment and leaving you to work out which half is worse than
+importing none of it.
+
+Imported tunnels keep their original text verbatim, including settings this module does
+not manage.
+
+<h3>Secrets are not included</h3>
+
+Neither export nor import touches secrets. A configuration fragment travels between
+machines, through email and chat and ticket systems; pre-shared keys should not ride along
+with it. Enter them separately at the far end.
