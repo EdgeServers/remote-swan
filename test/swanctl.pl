@@ -15,7 +15,13 @@ defined(&parse_swanctl) or die "FAIL: swanctl-backend.pl does not pull in its ow
     "      syntax layer; it would die the moment the backend is used for real\n";
 
 my ($pass,$fail)=(0,0);
-sub ok { my ($c,$m)=@_; if($c){$pass++} else {$fail++; print "  FAIL: $m\n"} }
+# NOTE the pop. A regex match in LIST context returns () on failure, not 0 -- so
+# `&ok($x =~ /re/, "msg")` collapses to `&ok("msg")`, $c becomes the truthy message,
+# and a FAILING assertion silently PASSES. (& bypasses prototypes, so ($$) is no help.)
+# Popping the message off the end survives the collapse: an empty @_ means the match
+# returned nothing, i.e. it failed.
+sub ok { my $m = pop; my $c = @_ ? $_[0] : 0;
+         if($c){$pass++} else {$fail++; print "  FAIL: $m\n"} }
 sub is { my ($g,$w,$m)=@_; &ok(defined($g)&&$g eq $w, "$m: got '".(defined($g)?$g:'undef')."' want '$w'"); }
 my $fx="/tmp/rswan-sw"; mkdir($fx);
 # swanctl_addfile() refuses any add-file outside swanctl_dir, because AppArmor confines

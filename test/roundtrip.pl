@@ -30,7 +30,10 @@ chdir("/home/desktop/projects/remotSwan");
 do './swanctl-parse-lib.pl'; die $@ if $@;
 
 my ($pass, $fail) = (0, 0);
-sub ok   { my ($c,$m)=@_; if($c){$pass++} else {$fail++; print "  FAIL: $m\n"} }
+# See the note in test/stroke.pl: a failing regex match in list context returns (),
+# collapsing the args so the message lands in $c and a FAILING assertion PASSES.
+sub ok   { my $m = pop; my $c = @_ ? $_[0] : 0;
+           if($c){$pass++} else {$fail++; print "  FAIL: $m\n"} }
 sub note { print "  $_[0]\n"; }
 
 # ---------------------------------------------------------------- helpers
