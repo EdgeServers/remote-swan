@@ -71,26 +71,56 @@ else {
 	}
 
 # ---------------------------------------------------------------------------
-# Phase 1 diagnostic dump. Replaced by the tunnel list in Phase 2.
+# Tunnel list
 # ---------------------------------------------------------------------------
 
-print &ui_subheading($text{'index_detect'});
+if ($backend && $access{'tunnels'}) {
+	print &ui_subheading($text{'index_tunnels'});
 
-my @rows;
-foreach my $b ('swanctl', 'stroke') {
-	my $u = $s{$b}->{'unit'};
-	push(@rows, [ &backend_label($b),
-		      $s{$b}->{'installed'} ? $text{'yes'} : $text{'no'},
-		      $u ? "<tt>".&html_escape($u->{'id'})."</tt>" : $text{'index_nounit'},
-		      $u ? &html_escape($u->{'active'}) : "-",
-		      $u ? &html_escape($u->{'state'}) : "-",
-		      $s{$b}->{'has_conns'} ? $text{'yes'} : $text{'no'},
-		      $backend eq $b ? "<b>".$text{'yes'}."</b>" : $text{'no'} ]);
+	my @tunnels = &list_tunnels();
+	# Only ask the daemon for live state if it is actually up -- on a stopped daemon
+	# this shells out and fails on every page load for nothing.
+	my @sas = &is_running() ? &list_sas() : ( );
+
+	if (!@tunnels) {
+		print "<p>".$text{'index_notunnels'}."</p>\n";
+		}
+	else {
+		my @rows;
+		foreach my $t (@tunnels) {
+			my $st = &tunnel_status($t->{'name'}, \@sas);
+			my $stlabel =
+			   !&is_running()      ? &ui_text_color($text{'st_stopped'}, 'warn') :
+			   $st eq 'up'         ? &ui_text_color($text{'st_up'}, 'good') :
+			   $st eq 'connecting' ? &ui_text_color($text{'st_connecting'}, 'warn') :
+						 &ui_text_color($text{'st_down'}, 'danger');
+			if ($t->{'kind'} eq 'default') {
+				# conn %default is a defaults holder, not a tunnel. Show it as
+				# an italic pseudo-row with no status.
+				push(@rows, [
+				    { 'type' => 'group',
+				      'desc' => "<i>".&html_escape($t->{'name'})." - ".
+						$text{'index_defrow'}."</i>" } ]);
+				next;
+				}
+			push(@rows, [
+			    "<a href='edit_tunnel.cgi?name=".&urlize($t->{'name'})."'>".
+				&html_escape($t->{'name'})."</a>",
+			    $text{'kind_'.$t->{'kind'}},
+			    &tunnel_summary($t, 'local'),
+			    &tunnel_ts($t, 'local_ts'),
+			    &tunnel_summary($t, 'remote'),
+			    &tunnel_ts($t, 'remote_ts'),
+			    &tunnel_auth_label($t),
+			    $stlabel ]);
+			}
+		print &ui_columns_table(
+			[ $text{'index_hname'}, $text{'index_hkind'},
+			  $text{'index_hlocal'}, $text{'index_hlts'},
+			  $text{'index_hremote'}, $text{'index_hrts'},
+			  $text{'index_hauth'}, $text{'index_hstatus'} ],
+			100, \@rows, undef, 0, undef, $text{'index_notunnels'});
+		}
 	}
-print &ui_columns_table([ $text{'index_hbackend'}, $text{'index_hinst'},
-			  $text{'index_hunit'}, $text{'index_hactive'},
-			  $text{'index_hboot'}, $text{'index_hconns'},
-			  $text{'index_hsel'} ],
-			100, \@rows);
 
 &ui_print_footer("/", $text{'index'});

@@ -2,7 +2,8 @@
 # remotswan-lib.pl actually call, so the detection logic can be exercised without root.
 package WebminCore;
 require Exporter; our @ISA = qw(Exporter);
-our @EXPORT = qw(has_command backquote_command read_file_lines flush_file_lines read_file text error);
+our @EXPORT = qw(has_command backquote_command read_file_lines flush_file_lines read_file
+                 text error init_config html_escape urlize ui_text_color);
 sub import { WebminCore->export_to_level(1, @_); }
 sub has_command { my ($c)=@_; return undef if !$c;
   return -x $c ? $c : undef if $c =~ m!/!;
@@ -19,5 +20,11 @@ sub read_file_lines { my ($f,$ro)=@_; return $FLC{$f} if $FLC{$f};
 sub flush_file_lines { my ($f)=@_; my @fs = $f ? ($f) : keys %FLC;
   for my $x (@fs){ next if !$FLC{$x}; open(my $fh,">",$x) or next;
     print $fh join("\n",@{$FLC{$x}}),"\n"; close($fh); delete $FLC{$x}; } }
-sub text { return "text"; } sub error { die "@_\n"; }
+sub init_config { 1; }   # the real one needs root (miniserv.conf is 0600)
+sub html_escape { my ($s)=@_; $s =~ s/&/&amp;/g; $s =~ s/</&lt;/g; $s =~ s/>/&gt;/g; return $s; }
+sub urlize { my ($s)=@_; $s =~ s/([^A-Za-z0-9])/sprintf("%%%02X",ord($1))/ge; return $s; }
+sub ui_text_color { my ($t,$c)=@_; return "[$c]$t"; }
+sub text { my ($k,@a)=@_; my $t = $main::text{$k} // $k;
+           $t =~ s/\$(\d)/$a[$1-1]/g; return $t; }
+sub error { die "@_\n"; }
 1;

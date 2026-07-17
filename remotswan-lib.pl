@@ -12,7 +12,9 @@ BEGIN { push(@INC, ".."); };
 use WebminCore;
 &init_config();
 
-do 'service-lib.pl';
+# Note the leading './'. Perl 5.26 removed '.' from @INC, so a bare
+# do 'service-lib.pl' fails silently here (the stock ipsec module still uses that form).
+do './service-lib.pl';
 
 # detect_backend()
 # Returns 'swanctl', 'stroke' or undef.
@@ -74,6 +76,113 @@ elsif ($out =~ m{strongSwan\s+([\d.]+(?:[a-z]+\d*)?)}i) {
 	@get_strongswan_version_cache = ( $1, undef );
 	}
 return @get_strongswan_version_cache;
+}
+
+# ---------------------------------------------------------------------------
+# Backend dispatch
+#
+# CGIs call only these. They never reach into a backend directly, which is what keeps the
+# swanctl/stroke asymmetry out of the UI layer.
+#
+# Backend libs are loaded lazily with a plain `do` -- same module, same namespace, so
+# foreign_require would be wrong here.
+# ---------------------------------------------------------------------------
+
+# load_backend([backend])
+# Pulls in the backend lib on first use. Returns the backend name, or undef.
+sub load_backend
+{
+my ($b) = @_;
+$b ||= &detect_backend();
+return undef if (!$b);
+if (!$backend_loaded{$b}) {
+	my $f = $b eq 'swanctl' ? 'swanctl-backend.pl' : 'stroke-backend.pl';
+	do "./$f";
+	&error(&text('err_backendload', $f, "$@")) if ($@);
+	$backend_loaded{$b} = 1;
+	}
+return $b;
+}
+
+# list_tunnels()
+# All configured tunnels, as canonical models.
+sub list_tunnels
+{
+my $b = &load_backend() || return ( );
+return $b eq 'swanctl' ? &list_swanctl_tunnels() : &list_stroke_tunnels();
+}
+
+# get_tunnel(name)
+sub get_tunnel
+{
+my ($name) = @_;
+my ($t) = grep { $_->{'name'} eq $name } &list_tunnels();
+return $t;
+}
+
+# is_running()
+sub is_running
+{
+my $b = &load_backend() || return 0;
+return $b eq 'swanctl' ? &swanctl_is_running() : &stroke_is_running();
+}
+
+# list_sas()
+# Live security associations.
+sub list_sas
+{
+my $b = &load_backend() || return ( );
+return $b eq 'swanctl' ? &swanctl_list_sas() : &stroke_list_sas();
+}
+
+# tunnel_status(name, &sas)
+# 'up' | 'connecting' | 'down'
+sub tunnel_status
+{
+my ($name, $sas) = @_;
+my $b = &load_backend() || return 'down';
+return $b eq 'swanctl' ? &swanctl_tunnel_status($name, $sas)
+		       : &stroke_tunnel_status($name, $sas);
+}
+
+# tunnel_summary(&tunnel, side)
+# Short "addr [id]" description of one end, for the tunnel list.
+sub tunnel_summary
+{
+my ($t, $side) = @_;
+my $s = $t->{$side};
+my $a = $s->{'addrs'};
+# Escape the real address, but never the $text placeholder -- tun_any is itself markup,
+# and escaping it would render a literal "<i>any</i>" in the table.
+$a = (!defined($a) || $a eq '' || $a eq '%any') ? $text{'tun_any'} : &html_escape($a);
+my $id = $s->{'auths'}->[0]->{'id'};
+return $a.($id ? " <small>[".&html_escape($id)."]</small>" : "");
+}
+
+# tunnel_ts(&tunnel, which)
+# Traffic selectors of the first child, comma-joined.
+sub tunnel_ts
+{
+my ($t, $which) = @_;
+my $c = $t->{'children'}->[0] || return "";
+my @ts = @{$c->{$which} || []};
+return @ts ? &html_escape(join(", ", @ts)) : "<i>".$text{'tun_nots'}."</i>";
+}
+
+# tunnel_auth_label(&tunnel)
+# "psk" / "pubkey + eap-mschapv2" etc, describing both sides' auth rounds.
+sub tunnel_auth_label
+{
+my ($t) = @_;
+my @a;
+foreach my $side ('local', 'remote') {
+	foreach my $r (@{$t->{$side}->{'auths'}}) {
+		push(@a, $r->{'auth'}) if ($r->{'auth'});
+		}
+	}
+return "-" if (!@a);
+my %u; @a = grep { !$u{$_}++ } @a;
+return &html_escape(join(" + ", @a));
 }
 
 1;

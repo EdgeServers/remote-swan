@@ -1,4 +1,30 @@
 index_title=StrongSwan IPsec VPN
+index_tunnels=IPsec tunnels
+index_notunnels=No IPsec tunnels have been configured yet.
+index_defrow=default settings inherited by all tunnels
+index_hname=Name
+index_hkind=Type
+index_hlocal=Local endpoint
+index_hlts=Local networks
+index_hremote=Remote endpoint
+index_hrts=Remote networks
+index_hauth=Authentication
+index_hstatus=Status
+
+kind_site=Site-to-site
+kind_roadwarrior=Road warrior
+kind_default=Defaults
+
+st_up=Established
+st_connecting=Connecting
+st_down=Down
+st_stopped=Daemon stopped
+
+tun_any=<i>any</i>
+tun_nots=none
+
+err_backendload=Failed to load backend library $1 : $2
+
 index_detect=Backend detection
 index_hbackend=Backend
 index_hinst=Installed?

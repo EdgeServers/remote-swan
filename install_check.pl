@@ -1,6 +1,6 @@
 # install_check.pl
 
-do 'remotswan-lib.pl';
+do './remotswan-lib.pl';
 
 # is_installed(mode)
 # For mode 1, returns 2 if StrongSwan is installed and has connections configured,
