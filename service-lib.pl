@@ -203,6 +203,36 @@ if ($active == 1) {
 return ($s{'swanctl'}->{'enabled'} && $s{'stroke'}->{'enabled'}) ? 'both_idle' : 'none';
 }
 
+# charon_logfile()
+# The file charon writes to, for the log panel on the live page.
+#
+# charon can log to a dedicated file (configured under charon.filelog in
+# strongswan.d/charon-logging.conf) or, by default, to syslog -- which on Debian/Ubuntu
+# lands in /var/log/syslog. We reuse the syslog module's own view of where things go
+# (syslog::get_config), the same discovery before_start() already uses, and fall back to
+# the module's configured logfile.
+sub charon_logfile
+{
+# A dedicated charon filelog wins if one is configured and readable.
+foreach my $f ('/var/log/charon.log', '/var/log/strongswan/charon.log') {
+	return $f if (-r $f);
+	}
+if (&foreign_check("syslog")) {
+	&foreign_require("syslog", "syslog-lib.pl");
+	my $conf = eval { &syslog::get_config() };
+	if ($conf) {
+		# Prefer a destination that captures auth/daemon facilities, where charon
+		# and the ipsec starter log. Otherwise the catch-all file.
+		my ($auth) = grep { $_->{'file'} && -r $_->{'file'} &&
+				    $_->{'sel'} =~ /auth|daemon|\*\.\*/ } @$conf;
+		return $auth->{'file'} if ($auth);
+		my ($any) = grep { $_->{'file'} && -r $_->{'file'} } @$conf;
+		return $any->{'file'} if ($any);
+		}
+	}
+return $config{'logfile'} && -r $config{'logfile'} ? $config{'logfile'} : undef;
+}
+
 # check_writable()
 # Call at the top of every save_*.cgi. Refuses to write when two charons are fighting.
 sub check_writable

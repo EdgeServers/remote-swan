@@ -1,5 +1,5 @@
 name=remotSwan
-desc=StrongSwan IPsec VPN
+desc=remotSwan IPsec VPN
 category=net
 os_support=*-linux
 depends=net init proc syslog 2.651

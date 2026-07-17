@@ -1,4 +1,4 @@
-index_title=StrongSwan IPsec VPN
+index_title=remotSwan IPsec VPN
 index_tunnels=IPsec tunnels
 index_notunnels=No IPsec tunnels have been configured yet.
 index_defrow=default settings inherited by all tunnels
@@ -514,3 +514,17 @@ edit_childlife_help=The hard lifetime for this child SA. Leave on Default - Stro
 edit_netsname_help=What StrongSwan calls this child connection, and the name you give to swanctl when bringing this pair up on its own. Derived from the tunnel name if left blank.
 edit_mobike_help=MOBIKE lets an established tunnel survive a change of IP address on either end. Default leaves it to StrongSwan.
 edit_encap_help=Force UDP encapsulation even when no NAT is detected. Needed occasionally when a firewall between the peers blocks raw ESP. Default leaves it to StrongSwan.
+
+live_refresh=Refresh
+live_updated=updated
+live_reffail=refresh failed
+live_htin=Received (in)
+live_htout=Sent (out)
+live_charts=Throughput per connection
+live_chartwait=Collecting data - refresh again to plot throughput.
+live_in=in
+live_out=out
+live_log=StrongSwan log
+live_lognone=No StrongSwan log file could be found. Check where charon is configured to log (strongswan.d/charon-logging.conf) or the module configuration.
+live_logempty=(no recent StrongSwan log lines)
+live_logfrom=from $1

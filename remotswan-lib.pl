@@ -261,6 +261,29 @@ return 0 if (!&is_running());     # nothing loaded, nothing to reload
 return $b eq 'swanctl' ? &swanctl_apply_config() : &stroke_apply_config();
 }
 
+# sas_traffic(&sas)
+# Rolls the per-child byte/packet counters up to per-connection totals.
+# Returns { conn => { bytes_in, bytes_out, packets_in, packets_out }, ... }, covering
+# only connections that have at least one child SA carrying counters.
+#
+# swanctl reports counters on the CHILD SAs; a connection can have several, so they sum.
+# Direction is from this host's point of view: 'in' is received (decrypted), 'out' is sent.
+sub sas_traffic
+{
+my ($sas) = @_;
+my %rv;
+foreach my $s (@$sas) {
+	next if (!$s->{'child'});
+	my $c = $s->{'conn'};
+	$rv{$c} ||= { 'bytes_in' => 0, 'bytes_out' => 0,
+		      'packets_in' => 0, 'packets_out' => 0 };
+	foreach my $k (qw(bytes_in bytes_out packets_in packets_out)) {
+		$rv{$c}->{$k} += $s->{$k} || 0;
+		}
+	}
+return \%rv;
+}
+
 # tunnel_status(name, &sas)
 # 'up' | 'connecting' | 'down'
 sub tunnel_status

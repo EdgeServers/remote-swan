@@ -1045,17 +1045,29 @@ my $out = &backquote_command("$config{'swanctl_cmd'} --list-sas 2>&1");
 return ( ) if ($?);
 my @rv;
 my $conn;
+my $lastchild;
 foreach my $l (split(/\r?\n/, $out)) {
 	# net-net: #1, ESTABLISHED, IKEv2, abc123_i def456_r
 	if ($l =~ /^(\S+):\s+#(\d+),\s+(\S+?),?\s+(.*)$/) {
 		$conn = $1;
+		$lastchild = undef;
 		push(@rv, { 'conn' => $1, 'uniqueid' => $2, 'state' => uc($3),
 			    'info' => $4, 'child' => 0 });
 		}
 	#   net-net: #1, reqid 1, INSTALLED, TUNNEL, ESP:AES_GCM_16-256
 	elsif ($l =~ /^\s+(\S+):\s+#(\d+),\s+reqid\s+\d+,\s+(\S+?),?\s+(.*)$/) {
-		push(@rv, { 'conn' => $1, 'uniqueid' => $2, 'state' => uc($3),
-			    'info' => $4, 'child' => 1, 'ike' => $conn });
+		$lastchild = { 'conn' => $1, 'uniqueid' => $2, 'state' => uc($3),
+			       'info' => $4, 'child' => 1, 'ike' => $conn,
+			       'bytes_in' => 0, 'bytes_out' => 0,
+			       'packets_in' => 0, 'packets_out' => 0 };
+		push(@rv, $lastchild);
+		}
+	# The counter lines belong to the child SA just above them:
+	#     in  c4723b2e,      1234 bytes,     10 packets
+	#     out c7b35a02,       567 bytes,      8 packets
+	elsif ($lastchild && $l =~ /^\s+(in|out)\s+\S+,\s+(\d+)\s+bytes,\s+(\d+)\s+packets/) {
+		$lastchild->{'bytes_'.$1} = $2;
+		$lastchild->{'packets_'.$1} = $3;
 		}
 	}
 return @rv;
