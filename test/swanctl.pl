@@ -7,8 +7,12 @@ use WebminCore;
 our (%config, %text);
 chdir("/home/desktop/projects/remotSwan");
 &read_file("./config-debian-linux", \%config);
-do './swanctl-parse-lib.pl'; die $@ if $@;
+# Load ONLY the backend, exactly as remotswan-lib's load_backend() does. Loading
+# swanctl-parse-lib.pl by hand here would hide a missing dependency in the backend --
+# which is precisely what it did until the swanctl backend first ran for real.
 do './swanctl-backend.pl';   die $@ if $@;
+defined(&parse_swanctl) or die "FAIL: swanctl-backend.pl does not pull in its own\n".
+    "      syntax layer; it would die the moment the backend is used for real\n";
 
 my ($pass,$fail)=(0,0);
 sub ok { my ($c,$m)=@_; if($c){$pass++} else {$fail++; print "  FAIL: $m\n"} }

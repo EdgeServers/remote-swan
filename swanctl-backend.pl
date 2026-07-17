@@ -14,6 +14,13 @@
 #     has exactly two slots. The canonical model uses lists for both, so this backend is
 #     lossless and the stroke writer is the one that has to refuse.
 
+# The syntax layer. This backend is useless without it, so it loads it itself rather than
+# relying on the caller: remotswan-lib's load_backend() pulls in only this file, and the
+# test harness happened to load the parser by hand first -- which hid the missing
+# dependency until the swanctl backend first ran for real.
+do './swanctl-parse-lib.pl';
+&error(&text('err_backendload', 'swanctl-parse-lib.pl', "$@")) if ($@);
+
 # get_swanctl_config()
 # Parses swanctl.conf and everything it includes.
 sub get_swanctl_config
