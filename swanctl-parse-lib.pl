@@ -294,6 +294,12 @@ splice(@$lref, $n->{'line'}, $count);
 
 # create_node(&parent, &node, &root)
 # Inserts a new node just before the parent's closing brace.
+#
+# The new node MUST come out of this with real line numbers. It did not, originally, and
+# the consequence was not a crash but silent corruption: creating a section and then
+# adding a setting to it used the section's undef 'eline' as the splice offset, so the
+# setting landed at line 0 -- the top of the file, outside every brace. The file was
+# written, exit status 0, contents garbage.
 sub create_node
 {
 my ($parent, $n, $root) = @_;
@@ -301,10 +307,16 @@ my $file = $parent ? $parent->{'file'} : $n->{'file'};
 my $lref = &read_file_lines($file);
 my @lines = $n->{'section'} ? ( &sw_header_line($n), $n->{'indent'}."}" )
 			    : ( &sw_setting_line($n) );
+defined($parent->{'eline'}) || !$parent
+	|| &error("create_node: parent '".$parent->{'name'}."' has no eline");
 my $at = $parent ? $parent->{'eline'} : scalar(@$lref);
 splice(@$lref, $at, 0, @lines);
 &flush_file_lines($file);
+# Renumber BEFORE stamping the new node, so the shift does not move it too.
 &renumber($root, $file, $at, scalar(@lines)) if ($root);
+$n->{'file'} = $file;
+$n->{'line'} = $at;
+$n->{'eline'} = $at + scalar(@lines) - 1;
 return $n;
 }
 

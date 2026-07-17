@@ -486,20 +486,66 @@ if (!$conns) {
 	$tree = &parse_swanctl($file);
 	($conns) = &swanctl_sections($tree, 'connections');
 	}
-my $node = { 'name' => $t->{'name'}, 'value' => '', 'section' => 1,
-	     'members' => [ ], 'parent' => $conns, 'file' => $file,
-	     'indent' => "\t", 'path' => [ 'connections', $t->{'name'} ] };
-&create_node($conns, $node, $tree);
-push(@{$conns->{'members'}}, $node);
-
-# Re-parse so the new section carries real line numbers, then let the normal save path
-# fill it in -- rather than duplicating the whole settings-emitting logic here.
-$tree = &parse_swanctl($file);
-my $fresh = &swanctl_find_conn($tree, $t->{'name'}) || &error("failed to create conn");
-$t->{'raw'} = $fresh;
-$t->{'file'} = $file;
-&save_swanctl_tunnel($t);
+# Render the whole connection block and splice it in ONCE.
+#
+# The obvious alternative -- create the section, then let save_swanctl_tunnel() add each
+# setting via create_node() -- means dozens of interleaved splices and renumbers on a tree
+# that is being mutated as it is walked. That is exactly how the first version silently
+# produced a corrupt file. Emitting the finished text in a single splice has no
+# intermediate states to get wrong.
+my $lref = &read_file_lines($file);
+splice(@$lref, $conns->{'eline'}, 0, &swanctl_render_conn($t, "\t"));
+&flush_file_lines($file);
 return 1;
+}
+
+# swanctl_render_conn(&tunnel, indent)
+# The connection block as lines, nested from canonical_to_swanctl's paths.
+sub swanctl_render_conn
+{
+my ($t, $ind) = @_;
+my $pairs = &canonical_to_swanctl($t);
+
+# Group by parent path, preserving first-seen order so the output reads like something
+# a person would write rather than following hash order.
+my (%bypath, @order);
+foreach my $e (@$pairs) {
+	my ($path, $val) = @$e;
+	next if (!defined($val) || $val eq '');
+	my @p = @$path;
+	my $leaf = pop(@p);
+	my $key = join("\0", @p);
+	push(@order, $key) if (!exists($bypath{$key}));
+	push(@{$bypath{$key}}, [ $leaf, $val ]);
+	}
+
+my @out = ($ind.$t->{'name'}." {");
+# Direct settings first, then subsections -- charon does not care, but a reader does.
+foreach my $key (sort { length($a) <=> length($b) || $a cmp $b } @order) {
+	my @p = $key eq '' ? ( ) : split(/\0/, $key);
+	my $depth = scalar(@p);
+	if (!$depth) {
+		push(@out, $ind."\t".$_->[0]." = ".$_->[1]) foreach (@{$bypath{$key}});
+		}
+	}
+foreach my $key (@order) {
+	next if ($key eq '');
+	my @p = split(/\0/, $key);
+	# Open each section in the path that is not already open.
+	my $pad = $ind;
+	foreach my $i (0 .. $#p) {
+		$pad .= "\t";
+		push(@out, $pad.$p[$i]." {");
+		}
+	$pad .= "\t";
+	push(@out, $pad.$_->[0]." = ".$_->[1]) foreach (@{$bypath{$key}});
+	for (my $i = $#p; $i >= 0; $i--) {
+		$pad =~ s/\t$//;
+		push(@out, $pad."}");
+		}
+	}
+push(@out, $ind."}");
+return @out;
 }
 
 # delete_swanctl_tunnel(&tunnel)

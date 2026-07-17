@@ -16,6 +16,11 @@ use WebminCore;
 our (%config, %text);
 chdir("/home/desktop/projects/remotSwan");
 &read_file("./config-debian-linux", \%config);
+# Load in the same order production does: remotswan-lib.pl first (it owns the
+# backend-neutral helpers), then the backend, exactly as its load_backend() does.
+# Loading the backend alone makes this test HARDER than reality; hand-feeding it
+# dependencies would make it EASIER. Either way it stops testing what actually runs.
+do './remotswan-lib.pl'; die $@ if $@;
 do './stroke-backend.pl'; die $@ if $@;
 
 my ($pass, $fail) = (0, 0);

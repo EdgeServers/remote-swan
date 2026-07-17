@@ -166,20 +166,41 @@ foreach my $l (@$lref) {
 return 0;
 }
 
-# backend_conflict()
+# backend_conflict([&states])
 # Returns one of:
-#   'none'      - at most one stack installed; normal operation
-#   'both_idle' - both installed, neither active
-#   'warn'      - both installed, exactly one active (the common post-install state)
+#   'none'      - nothing to report; normal operation
+#   'both_idle' - both installed and both enabled at boot, but neither running yet
+#   'warn'      - one running, and the OTHER is enabled at boot so it will conflict
 #   'error'     - both ACTIVE. Machine is broken; all writes must be refused.
+#
+# Having both stacks installed is not itself a problem, and saying so would be crying
+# wolf: apt leaves strongswan-starter in place when strongswan-swanctl is added, so
+# "both installed" is the normal state on any upgraded box. What actually breaks a
+# machine is two charons running at once -- they bind the same netlink XFRM sockets and
+# write the same kernel SAD/SPD, and neither unit declares Conflicts=.
+#
+# So the idle stack is only worth warning about when it is ENABLED at boot: that is the
+# case where a reboot silently turns a working box into a broken one. A stack that is
+# installed but disabled is dormant and harmless.
+#
+# Takes an optional states hashref so every reachable combination can be tested without
+# having to actually install and start daemons.
 sub backend_conflict
 {
-my %s = &backend_states();
+my ($st) = @_;
+my %s = $st ? %$st : &backend_states();
 return 'none' if (!$s{'swanctl'}->{'installed'} || !$s{'stroke'}->{'installed'});
-my $n = $s{'swanctl'}->{'active'} + $s{'stroke'}->{'active'};
-return 'error' if ($n == 2);
-return 'warn' if ($n == 1);
-return 'both_idle';
+
+my $active = $s{'swanctl'}->{'active'} + $s{'stroke'}->{'active'};
+return 'error' if ($active == 2);
+
+if ($active == 1) {
+	my $other = $s{'swanctl'}->{'active'} ? 'stroke' : 'swanctl';
+	return $s{$other}->{'enabled'} ? 'warn' : 'none';
+	}
+
+# Neither running. Only a problem if both would come up at boot.
+return ($s{'swanctl'}->{'enabled'} && $s{'stroke'}->{'enabled'}) ? 'both_idle' : 'none';
 }
 
 # check_writable()

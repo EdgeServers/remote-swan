@@ -214,5 +214,97 @@ C
     &ok($s =~ /a : conn-defaults/, "the ':' reference itself preserved");
 }
 
+print "== Create: a new conn must be structurally VALID ==\n";
+# The first version of create_swanctl_tunnel built the conn by N incremental
+# create_node() calls. create_node did not stamp line numbers on the node it made, so
+# adding a setting to a just-created section spliced at its undef 'eline' -- i.e. line 0,
+# the top of the file, outside every brace. Exit status 0, file silently corrupt. It is
+# now rendered and spliced ONCE, and this is the guard.
+{
+    my $main = &fixture("cmain.conf", "connections {\n}\n");
+    my $add  = "$fx/cadd.conf";
+    unlink($add);
+    $config{'swanctl_conf'} = $main;
+    $config{'swanctl_addfile'} = $add;
+    my $t = { 'name'=>'newconn', 'backend'=>'swanctl', 'kind'=>'site', 'version'=>2,
+      'local'=>{'addrs'=>'192.0.2.1','auths'=>[{'auth'=>'psk','id'=>'\@hq','certs'=>[],'cacerts'=>[]}]},
+      'remote'=>{'addrs'=>'198.51.100.5','auths'=>[{'auth'=>'psk','id'=>'\@br','certs'=>[],'cacerts'=>[]}]},
+      'children'=>[{'name'=>'newconn','local_ts'=>['10.1.0.0/16'],'remote_ts'=>['10.2.0.0/16'],
+                    'mode'=>'tunnel','esp_proposals'=>['aes256-sha256'],'strict'=>1,
+                    'start_action'=>'start'}],
+      'proposals'=>['aes256-sha256-modp2048'], 'ike_strict'=>1, 'rekey_time'=>'4h',
+      'pools'=>[], 'vips'=>[], 'inherited'=>{}, 'unknown'=>{} };
+    &create_swanctl_tunnel($t);
+    my $out = &slurp($add);
+
+    # Braces must balance, and nothing may precede the opening 'connections {'.
+    my $opens = ($out =~ tr/{/{/); my $closes = ($out =~ tr/}/}/);
+    &is($opens, $closes, "braces balance");
+    my @l = grep { /\S/ && !/^\s*#/ } split(/\n/, $out);
+    &ok($l[0] =~ /^connections \{/, "first non-comment line must be 'connections {', got '".($l[0]//'')."'");
+    &ok($out !~ /^\s*\w+\s*=/m || $out !~ /\A[^{]*=/s, "no setting before the first brace");
+
+    # It must re-parse to exactly what we asked for.
+    delete $WebminCore::FLC{$add};
+    $config{'swanctl_conf'} = $add;
+    my ($rt) = &list_swanctl_tunnels();
+    &ok($rt, "created conn re-parses") or print "  file was:\n$out\n";
+    &is($rt->{'name'}, 'newconn', "round-trip name");
+    &is($rt->{'local'}->{'addrs'}, '192.0.2.1', "round-trip local_addrs");
+    &is($rt->{'remote'}->{'addrs'}, '198.51.100.5', "round-trip remote_addrs");
+    &is($rt->{'local'}->{'auths'}->[0]->{'auth'}, 'psk', "round-trip local auth");
+    &is($rt->{'local'}->{'auths'}->[0]->{'id'}, '\@hq', "round-trip local id");
+    &is($rt->{'children'}->[0]->{'local_ts'}->[0], '10.1.0.0/16', "round-trip local_ts");
+    &is($rt->{'children'}->[0]->{'start_action'}, 'start', "round-trip start_action");
+    &is($rt->{'rekey_time'}, '4h', "round-trip rekey_time");
+    &is($rt->{'version'}, '2', "round-trip version");
+    # every setting must sit at the right depth
+    &ok($out =~ /\n\tnewconn \{/, "conn nested one level inside connections");
+    &ok($out =~ /\n\t\tlocal \{/, "local{} nested inside the conn");
+    &ok($out =~ /\n\t\t\tauth = psk/, "auth nested inside local{}");
+    &ok($out =~ /\n\t\t\t\tlocal_ts = 10\.1\.0\.0\/16/, "local_ts nested inside children.<child>");
+}
+
+print "== Save: adding a MISSING subsection (exercises create_node line stamping) ==\n";
+# save_swanctl_tunnel() reaches create_node() when the UI sets something whose section
+# does not exist yet -- e.g. a second auth round on a conn that only has `local`. If
+# create_node does not stamp line numbers on what it makes, the next insert into that
+# fresh section splices at its undef eline (line 0) and scatters the file.
+{
+    my $p = &fixture("addsect.conf", <<'C');
+connections {
+    a {
+        local_addrs = 1.1.1.1
+        remote_addrs = 2.2.2.2
+        local {
+            auth = psk
+        }
+    }
+}
+C
+    $config{'swanctl_conf'} = $p;
+    my $tree = &get_swanctl_config();
+    my $c = &swanctl_find_conn($tree, 'a');
+    my $t = &swanctl_to_canonical($tree, $c);
+    # a remote{} section does not exist at all -- the writer must create it, then put
+    # two settings inside it
+    $t->{'remote'}->{'auths'} = [ { 'auth'=>'pubkey', 'id'=>'\@peer',
+                                    'certs'=>[], 'cacerts'=>[] } ];
+    &save_swanctl_tunnel($t);
+    my $out = &slurp($p);
+    my $opens = ($out =~ tr/{/{/); my $closes = ($out =~ tr/}/}/);
+    &is($opens, $closes, "braces still balance after creating a section");
+    my @l = grep { /\S/ } split(/\n/, $out);
+    &ok($l[0] =~ /^connections \{/, "file still starts with 'connections {', got '".($l[0]//'')."'");
+
+    delete $WebminCore::FLC{$p};
+    my ($rt) = &list_swanctl_tunnels();
+    &ok($rt, "re-parses after adding a section") or print "  file:\n$out\n";
+    &is($rt->{'remote'}->{'auths'}->[0]->{'auth'}, 'pubkey', "new remote{} auth round readable");
+    &is($rt->{'remote'}->{'auths'}->[0]->{'id'}, '\@peer', "new remote{} id readable");
+    &is($rt->{'local'}->{'auths'}->[0]->{'auth'}, 'psk', "existing local{} untouched");
+    &is($rt->{'local'}->{'addrs'}, '1.1.1.1', "existing settings untouched");
+}
+
 print "\n== $pass passed, $fail failed ==\n";
 exit($fail?1:0);

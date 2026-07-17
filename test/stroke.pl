@@ -14,6 +14,11 @@ use WebminCore;
 our (%config, %text);
 chdir("/home/desktop/projects/remotSwan");
 &read_file("./config-debian-linux", \%config);
+# Load in the same order production does: remotswan-lib.pl first (it owns the
+# backend-neutral helpers), then the backend, exactly as its load_backend() does.
+# Loading the backend alone makes this test HARDER than reality; hand-feeding it
+# dependencies would make it EASIER. Either way it stops testing what actually runs.
+do './remotswan-lib.pl'; die $@ if $@;
 do './stroke-backend.pl'; die $@ if $@;
 
 my ($pass, $fail) = (0, 0);
@@ -107,13 +112,13 @@ print "== %default inheritance ==\n";
 print "== Lifetime semantics (ipsec.conf hard-limit -> swanctl soft-rekey) ==\n";
 # ikelifetime=4h, rekeymargin=9m  =>  life_time=4h, rekey_time=4h-9m=3h51m=13860s
 &is($net->{'life_time'}, '4h', "IKE life_time = ikelifetime");
-&is(&stroke_secs($net->{'rekey_time'}), 13860, "IKE rekey_time = ikelifetime - rekeymargin");
+&is(&parse_duration($net->{'rekey_time'}), 13860, "IKE rekey_time = ikelifetime - rekeymargin");
 &ok($net->{'rekey_time'} ne '4h',
     "REGRESSION: rekey_time must not equal ikelifetime -- that moves the rekey point ".
     "out to hard expiry and silently changes rekey behaviour");
 # keylife=1h, margin 9m => 3600-540 = 3060
 &is($net->{'child_life_time'}, '1h', "child life_time = keylife");
-&is(&stroke_secs($net->{'child_rekey_time'}), 3060, "child rekey_time = keylife - rekeymargin");
+&is(&parse_duration($net->{'child_rekey_time'}), 3060, "child rekey_time = keylife - rekeymargin");
 
 # ---------------------------------------------------------------- road-warrior
 print "== Road-warrior detection ==\n";
@@ -195,13 +200,13 @@ my @sec = &list_stroke_secrets();
 
 # ---------------------------------------------------------------- duration helpers
 print "== Duration round-trip ==\n";
-&is(&stroke_secs('4h'), 14400, "4h");
-&is(&stroke_secs('9m'), 540, "9m");
-&is(&stroke_secs('30'), 30, "bare number = seconds");
-&is(&stroke_secs('1d'), 86400, "1d");
-&is(&stroke_fmt_secs(14400), '4h', "14400 -> 4h");
-&is(&stroke_fmt_secs(13860), '231m', "13860 -> 231m (no exact hour)");
-&is(&stroke_fmt_secs(90), '90s', "90 -> 90s");
+&is(&parse_duration('4h'), 14400, "4h");
+&is(&parse_duration('9m'), 540, "9m");
+&is(&parse_duration('30'), 30, "bare number = seconds");
+&is(&parse_duration('1d'), 86400, "1d");
+&is(&format_duration(14400), '4h', "14400 -> 4h");
+&is(&format_duration(13860), '231m', "13860 -> 231m (no exact hour)");
+&is(&format_duration(90), '90s', "90 -> 90s");
 
 # ---------------------------------------------------------------- empty/fresh box
 print "== Fresh Ubuntu box (ipsec.conf = 'config setup' only) ==\n";

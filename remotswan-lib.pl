@@ -82,6 +82,39 @@ return $detect_backend_cache = 'stroke'  if ($s{'stroke'}->{'installed'});
 return $detect_backend_cache = undef;
 }
 
+# ---------------------------------------------------------------------------
+# Durations
+#
+# Backend-NEUTRAL, despite having started life in the stroke backend. Both stacks use the
+# same format: swanctl.conf(5) TIME FORMATS says "the time is specified in seconds. The s,
+# m, h and d suffixes explicitly define the units", and ipsec.conf(5) is the same.
+#
+# They live here because save_tunnel.cgi validates durations for BOTH backends. When they
+# were stroke-only, saving any tunnel on the swanctl backend died with "Undefined
+# subroutine &main::stroke_secs" -- stroke-backend.pl is not loaded in that case.
+# ---------------------------------------------------------------------------
+
+# parse_duration(str) -> seconds, or undef if malformed
+sub parse_duration
+{
+my ($s) = @_;
+return undef if (!defined($s) || $s !~ /^\s*(\d+(?:\.\d+)?)\s*([smhd]?)\s*$/i);
+my ($n, $u) = ($1, lc($2));
+return int($n * ($u eq 'm' ? 60 : $u eq 'h' ? 3600 : $u eq 'd' ? 86400 : 1));
+}
+
+# format_duration(seconds) -> compact string using the largest exact unit.
+# Deliberately not used to normalise values read from a file: rewriting a user's "4h" as
+# "14400" would produce a spurious diff on every save.
+sub format_duration
+{
+my ($n) = @_;
+return undef if (!defined($n));
+return ($n % 86400 == 0 && $n) ? ($n/86400)."d" :
+       ($n % 3600 == 0 && $n)  ? ($n/3600)."h"  :
+       ($n % 60 == 0 && $n)    ? ($n/60)."m"    : $n."s";
+}
+
 # module_configured()
 # True if this module's own settings were ever installed.
 #

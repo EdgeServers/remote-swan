@@ -132,7 +132,7 @@ foreach my $f ('dpd_delay', 'rekey_time', 'life_time',
 		}
 	my $v = $in{$f};
 	$v =~ s/^\s+|\s+$//g;
-	if ($v ne '' && !defined(&stroke_secs($v))) {
+	if ($v ne '' && !defined(&parse_duration($v))) {
 		&error(&text('save_etime', &html_escape($v)));
 		}
 	$t->{$f} = $v eq '' ? undef : $v;
@@ -142,7 +142,7 @@ foreach my $p ([ 'rekey_time', 'life_time', 'save_eikerekey' ],
 	       [ 'child_rekey_time', 'child_life_time', 'save_echildrekey' ]) {
 	my ($rk, $lf, $msg) = @$p;
 	next if (!defined($t->{$rk}) || !defined($t->{$lf}));
-	&error($text{$msg}) if (&stroke_secs($t->{$rk}) >= &stroke_secs($t->{$lf}));
+	&error($text{$msg}) if (&parse_duration($t->{$rk}) >= &parse_duration($t->{$lf}));
 	}
 
 $t->{'dpd_timeout'} = $t->{'dpd_timeout'};

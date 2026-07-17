@@ -131,33 +131,6 @@ return (\%eff, \%inh);
 }
 
 # ---------------------------------------------------------------------------
-# Duration handling
-#
-# ipsec.conf and swanctl.conf both accept s/m/h/d suffixes, bare = seconds. We keep the
-# original string wherever possible: normalising "4h" to "14400" would produce spurious
-# diffs on every save.
-# ---------------------------------------------------------------------------
-
-# stroke_secs(str) -> seconds, or undef
-sub stroke_secs
-{
-my ($s) = @_;
-return undef if (!defined($s) || $s !~ /^\s*(\d+(?:\.\d+)?)\s*([smhd]?)\s*$/i);
-my ($n, $u) = ($1, lc($2));
-return int($n * ($u eq 'm' ? 60 : $u eq 'h' ? 3600 : $u eq 'd' ? 86400 : 1));
-}
-
-# stroke_fmt_secs(seconds) -> compact string using the largest exact unit
-sub stroke_fmt_secs
-{
-my ($n) = @_;
-return undef if (!defined($n));
-return ($n % 86400 == 0 && $n) ? ($n/86400)."d" :
-       ($n % 3600 == 0 && $n)  ? ($n/3600)."h"  :
-       ($n % 60 == 0 && $n)    ? ($n/60)."m"    : $n."s";
-}
-
-# ---------------------------------------------------------------------------
 # Canonical model
 # ---------------------------------------------------------------------------
 
@@ -266,16 +239,16 @@ $t->{'ike_strict'} = $ike_strict;
 #
 # So keylife -> rekey_time is NOT a valid mapping: it would move the rekey point out to
 # the hard expiry and silently change production rekey behaviour. Convert properly.
-my $margin = &stroke_secs($eff->{'rekeymargin'} || $eff->{'margintime'} || '9m');
-my $ikelife = &stroke_secs($eff->{'ikelifetime'});
-my $keylife = &stroke_secs($eff->{'keylife'} || $eff->{'lifetime'});
-$t->{'life_time'}  = &stroke_fmt_secs($ikelife);
-$t->{'rekey_time'} = &stroke_fmt_secs(defined($ikelife) ? $ikelife - $margin : undef);
-$t->{'child_life_time'}  = &stroke_fmt_secs($keylife);
-$t->{'child_rekey_time'} = &stroke_fmt_secs(defined($keylife) ? $keylife - $margin : undef);
+my $margin = &parse_duration($eff->{'rekeymargin'} || $eff->{'margintime'} || '9m');
+my $ikelife = &parse_duration($eff->{'ikelifetime'});
+my $keylife = &parse_duration($eff->{'keylife'} || $eff->{'lifetime'});
+$t->{'life_time'}  = &format_duration($ikelife);
+$t->{'rekey_time'} = &format_duration(defined($ikelife) ? $ikelife - $margin : undef);
+$t->{'child_life_time'}  = &format_duration($keylife);
+$t->{'child_rekey_time'} = &format_duration(defined($keylife) ? $keylife - $margin : undef);
 if ($eff->{'rekeyfuzz'} && $eff->{'rekeyfuzz'} =~ /^(\d+)%?$/) {
 	# rekeyfuzz is a percentage OF the margin, expressed as rand_time in swanctl terms.
-	$t->{'rand_time'} = &stroke_fmt_secs(int($margin * $1 / 100));
+	$t->{'rand_time'} = &format_duration(int($margin * $1 / 100));
 	}
 
 $t->{'dpd_delay'} = $eff->{'dpddelay'};
@@ -439,20 +412,20 @@ $v{'ike'} = @{$t->{'proposals'}||[]}
 # --- Lifetimes: invert the read-side conversion. ---
 # The model holds swanctl semantics (rekey_time = soft rekey point, life_time = hard
 # limit). ipsec.conf wants the hard limit plus a margin, so margin = life - rekey.
-my $ike_life  = &stroke_secs($t->{'life_time'});
-my $ike_rekey = &stroke_secs($t->{'rekey_time'});
-$v{'ikelifetime'} = &stroke_fmt_secs($ike_life);
-my $ch_life  = &stroke_secs($t->{'child_life_time'});
-my $ch_rekey = &stroke_secs($t->{'child_rekey_time'});
-$v{'keylife'} = &stroke_fmt_secs($ch_life);
+my $ike_life  = &parse_duration($t->{'life_time'});
+my $ike_rekey = &parse_duration($t->{'rekey_time'});
+$v{'ikelifetime'} = &format_duration($ike_life);
+my $ch_life  = &parse_duration($t->{'child_life_time'});
+my $ch_rekey = &parse_duration($t->{'child_rekey_time'});
+$v{'keylife'} = &format_duration($ch_life);
 # rekeymargin is a single conn-wide value in ipsec.conf but the model tracks a rekey point
 # per SA type. Derive it from the child where possible (that is the one that rekeys most
 # often), else from the IKE SA.
 my $margin = defined($ch_life) && defined($ch_rekey) ? $ch_life - $ch_rekey :
 	     defined($ike_life) && defined($ike_rekey) ? $ike_life - $ike_rekey : undef;
-$v{'rekeymargin'} = &stroke_fmt_secs($margin);
+$v{'rekeymargin'} = &format_duration($margin);
 if (defined($t->{'rand_time'}) && defined($margin) && $margin > 0) {
-	$v{'rekeyfuzz'} = int(&stroke_secs($t->{'rand_time'}) * 100 / $margin)."%";
+	$v{'rekeyfuzz'} = int(&parse_duration($t->{'rand_time'}) * 100 / $margin)."%";
 	}
 
 $v{'dpddelay'} = $t->{'dpd_delay'};

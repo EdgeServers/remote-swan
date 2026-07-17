@@ -5,7 +5,8 @@ require Exporter; our @ISA = qw(Exporter);
 our @EXPORT = qw(has_command backquote_command read_file_lines flush_file_lines read_file
                  text error init_config html_escape urlize ui_text_color
                  check_ipaddress check_ip6address backquote_logged lock_file unlock_file
-                 get_module_acl);
+                 get_module_acl make_dir open_lock_tempfile print_tempfile
+                 close_tempfile set_ownership_permissions);
 sub import { WebminCore->export_to_level(1, @_); }
 sub has_command { my ($c)=@_; return undef if !$c;
   return -x $c ? $c : undef if $c =~ m!/!;
@@ -40,6 +41,15 @@ sub get_module_acl {
   # ACL (web-lib-funcs.pl:4861). That fallback is what the module relies on, so the
   # stub models it rather than returning a blank hash.
   my %rv; read_file("/home/desktop/projects/remotSwan/defaultacl", \%rv); return %rv; }
+sub make_dir { my ($d,$p)=@_; return 1 if -d $d;
+  my @parts = split(m!/!, $d); my $cur='';
+  for my $x (@parts) { next if $x eq ''; $cur.="/$x"; mkdir($cur, $p||0755); }
+  return -d $d; }
+sub open_lock_tempfile { my (undef,$spec)=@_; my $f=$spec; $f=~s/^>+//;
+  open($_[0], ">", $f) or die "open_lock_tempfile $f: $!"; return $_[0]; }
+sub print_tempfile { my $fh=shift; print $fh @_; }
+sub close_tempfile { my $fh=shift; close($fh); }
+sub set_ownership_permissions { my ($u,$g,$m,$f)=@_; chmod($m,$f) if defined $m; return 1; }
 sub init_config { 1; }   # the real one needs root (miniserv.conf is 0600)
 sub html_escape { my ($s)=@_; $s =~ s/&/&amp;/g; $s =~ s/</&lt;/g; $s =~ s/>/&gt;/g; return $s; }
 sub urlize { my ($s)=@_; $s =~ s/([^A-Za-z0-9])/sprintf("%%%02X",ord($1))/ge; return $s; }
