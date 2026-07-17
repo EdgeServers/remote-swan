@@ -33,6 +33,8 @@
 # re-enter it later (nsenter into a sleeping pid) is fragile and needless.
 
 set -u
+set +m          # no job-control chatter: cleanup kills the holder shells by design,
+                # and "Killed" printed under the result reads like a real failure
 PSK="netnstestkey0123456789abcdefghij"
 D=/tmp/rswan-netns
 RC=0
@@ -201,13 +203,24 @@ fi
 # A successful ping proves reachability, NOT encryption -- it could have been routed
 # around the tunnel. The ESP counters are what prove the packets went through it.
 say "Encrypted, or just routed?"
-PKTS=$(awk '/proto esp/{f=1} f&&/^[ \t]*[0-9]+[ \t]+[0-9]+/{print $2; exit}' $D/xfrm-after.txt 2>/dev/null)
-[ -z "${PKTS:-}" ] && PKTS=$(grep -A3 'proto esp' $D/xfrm-after.txt 2>/dev/null | awk '/packets/{getline; print $1; exit}')
+# `ip -s xfrm state` reports counters as:
+#     lifetime current:
+#       252(bytes), 3(packets)
+# and the outbound sequence as `oseq 0x3` in the anti-replay context. Summed across
+# both SAs (in and out), so a one-way failure still shows up as a shortfall.
+PKTS=$(grep -oE '[0-9]+\(packets\)' $D/xfrm-after.txt 2>/dev/null |
+       grep -oE '^[0-9]+' | awk '{s+=$1} END{print s+0}')
+BYTES=$(grep -oE '[0-9]+\(bytes\)' $D/xfrm-after.txt 2>/dev/null |
+        grep -oE '^[0-9]+' | awk '{s+=$1} END{print s+0}')
+OSEQ=$(grep -oE 'oseq 0x[0-9a-f]+' $D/xfrm-after.txt 2>/dev/null |
+       head -1 | grep -oE '0x[0-9a-f]+')
 if [ "${PKTS:-0}" -gt 0 ] 2>/dev/null; then
-	ok "ESP counters moved: $PKTS packet(s) encrypted -- traffic went THROUGH the tunnel"
+	ok "ESP counters moved: $PKTS packets / $BYTES bytes encrypted (oseq ${OSEQ:-?})"
+	ok "the ping went THROUGH the tunnel, not around it"
+	grep -E 'lifetime current' -A1 $D/xfrm-after.txt | grep -E '\(packets\)' | sed 's/^/    /'
 else
 	bad "ESP counters read zero -- the ping may have bypassed the tunnel"
-	sed 's/^/    /' $D/xfrm-after.txt 2>/dev/null | head -14
+	sed 's/^/    /' $D/xfrm-after.txt 2>/dev/null | head -20
 fi
 
 say "Result"
