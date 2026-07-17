@@ -1,0 +1,160 @@
+#!/usr/bin/perl
+# test/children.pl -- N traffic-selector pairs per tunnel.
+#
+# The editor used to manage children[0] and nothing else, so a peer that keeps a separate
+# Phase 2 per network pair (FortiGate does) could not be configured through the UI at all.
+# The model and the swanctl writer always supported N children; this covers the path that
+# now reaches them.
+use lib "/home/desktop/projects/remotSwan/test/lib";
+use WebminCore;
+our (%config, %text, %access);
+chdir("/home/desktop/projects/remotSwan");
+&read_file("./config-debian-linux", \%config);
+&read_file("./lang/en", \%text);
+$config{'backend'} = 'swanctl';
+my $fx="/tmp/rswan-kids"; system("rm","-rf",$fx); mkdir($fx); mkdir("$fx/conf.d");
+$config{'swanctl_dir'} = $fx;
+$config{'swanctl_conf'} = "$fx/swanctl.conf";
+$config{'swanctl_addfile'} = "$fx/conf.d/remotswan.conf";
+do './remotswan-lib.pl'; die $@ if $@;
+do './swanctl-backend.pl'; die $@ if $@;
+
+my ($pass,$fail)=(0,0);
+sub ok { my $m = pop; my $c = @_ ? $_[0] : 0;
+         if($c){$pass++} else {$fail++; print "  FAIL: $m\n"}
+         # Return the CONDITION, not $pass++ -- post-increment yields the OLD value, so
+         # `&ok(...) or do {...}` fired on a PASSING assertion whenever $pass was still 0.
+         return $c ? 1 : 0; }
+sub is { my ($g,$w,$m)=@_; &ok(defined($g)&&$g eq $w,"$m: got '".(defined($g)?$g:'undef')."' want '$w'"); }
+sub slurp { my ($p)=@_; do { local $/; open(my $h,"<",$p); my $x=<$h>; close($h); $x } }
+
+open(my $h,">","$fx/swanctl.conf"); print $h "include conf.d/*.conf\n"; close($h);
+
+print "== four children, the FortiGate-style case this was built for ==\n";
+# One local network, four remote hosts, each its own selector pair -- what a peer with a
+# separate Phase 2 per host requires.
+my @kids;
+foreach my $r ('10.50.20.7/32', '10.50.10.11/32', '10.50.10.12/32', '10.50.10.13/32') {
+    push(@kids, { 'name' => 'p'.(scalar(@kids)+1),
+                  'local_ts' => [ '172.20.5.40/32' ], 'remote_ts' => [ $r ],
+                  'mode' => 'tunnel', 'esp_proposals' => [ 'aes256-sha512' ],
+                  'strict' => 1, 'start_action' => 'trap' });
+}
+my $t = { 'name'=>'multi', 'backend'=>'swanctl', 'kind'=>'site', 'version'=>2,
+  'local'=>{'addrs'=>'198.51.100.20','auths'=>[{'auth'=>'psk','id'=>'@a','certs'=>[],'cacerts'=>[]}]},
+  'remote'=>{'addrs'=>'203.0.113.10','auths'=>[{'auth'=>'psk','id'=>'@b','certs'=>[],'cacerts'=>[]}]},
+  'children'=>\@kids,
+  'proposals'=>['aes256-sha512-ecp521'], 'ike_strict'=>1,
+  'pools'=>[], 'vips'=>[], 'inherited'=>{}, 'unknown'=>{} };
+&create_swanctl_tunnel($t);
+delete $WebminCore::FLC{"$fx/conf.d/remotswan.conf"};
+
+my ($rt) = &list_swanctl_tunnels();
+&ok($rt, "the four-child tunnel re-parses") or do { print slurp("$fx/conf.d/remotswan.conf"); exit 1 };
+&is(scalar(@{$rt->{'children'}}), 4, "four children survive the round trip");
+my %byname = map { $_->{'name'} => $_ } @{$rt->{'children'}};
+&is(scalar(keys %byname), 4, "each child kept its own name");
+&is($byname{'p1'}->{'remote_ts'}->[0], '10.50.20.7/32', "child p1 remote_ts");
+&is($byname{'p4'}->{'remote_ts'}->[0], '10.50.10.13/32', "child p4 remote_ts");
+&is($byname{'p3'}->{'local_ts'}->[0], '172.20.5.40/32', "child p3 local_ts");
+&is($byname{'p2'}->{'start_action'}, 'trap', "per-child start_action");
+&is($byname{'p2'}->{'esp_proposals'}->[0], 'aes256-sha512', "per-child esp_proposals");
+&is($byname{'p2'}->{'strict'}, 1, "per-child strict flag");
+my $out = slurp("$fx/conf.d/remotswan.conf");
+my $o=($out=~tr/{/{/); my $c=($out=~tr/}/}/);
+&is($o, $c, "braces balance with four children");
+
+print "== editing one child leaves the others alone ==\n";
+$rt->{'children'} = [ map { $byname{$_} } sort keys %byname ];
+$byname{'p2'}->{'remote_ts'} = [ '10.50.10.99/32' ];
+&save_swanctl_tunnel($rt);
+delete $WebminCore::FLC{"$fx/conf.d/remotswan.conf"};
+my ($rt2) = &list_swanctl_tunnels();
+my %b2 = map { $_->{'name'} => $_ } @{$rt2->{'children'}};
+&is(scalar(@{$rt2->{'children'}}), 4, "still four children after editing one");
+&is($b2{'p2'}->{'remote_ts'}->[0], '10.50.10.99/32', "the edited child changed");
+&is($b2{'p1'}->{'remote_ts'}->[0], '10.50.20.7/32', "p1 untouched");
+&is($b2{'p3'}->{'remote_ts'}->[0], '10.50.10.12/32', "p3 untouched");
+&is($b2{'p4'}->{'remote_ts'}->[0], '10.50.10.13/32', "p4 untouched");
+
+print "== per-child lifetimes are independent ==\n";
+system("rm","-rf",$fx); mkdir($fx); mkdir("$fx/conf.d");
+open($h,">","$fx/swanctl.conf"); print $h "include conf.d/*.conf\n"; close($h);
+delete $WebminCore::FLC{"$fx/conf.d/remotswan.conf"};
+$t->{'children'} = [
+  { 'name'=>'fast', 'local_ts'=>['10.0.0.0/24'], 'remote_ts'=>['10.1.0.0/24'],
+    'mode'=>'tunnel', 'esp_proposals'=>[], 'strict'=>1, 'start_action'=>'start',
+    'rekey_time'=>'20m' },
+  { 'name'=>'slow', 'local_ts'=>['10.0.0.0/24'], 'remote_ts'=>['10.2.0.0/24'],
+    'mode'=>'transport', 'esp_proposals'=>[], 'strict'=>1, 'start_action'=>'none',
+    'rekey_time'=>'8h' } ];
+&create_swanctl_tunnel($t);
+delete $WebminCore::FLC{"$fx/conf.d/remotswan.conf"};
+my ($rt3) = &list_swanctl_tunnels();
+my %b3 = map { $_->{'name'} => $_ } @{$rt3->{'children'}};
+&is($b3{'fast'}->{'rekey_time'}, '20m', "child 'fast' keeps its own rekey time");
+&is($b3{'slow'}->{'rekey_time'}, '8h', "child 'slow' keeps a different one");
+&is($b3{'slow'}->{'mode'}, 'transport', "per-child mode");
+&is($b3{'fast'}->{'mode'}, 'tunnel', "...independent of the other child's");
+
+print "== stroke still refuses what ipsec.conf cannot express ==\n";
+# ipsec.conf is one conn, one selector pair. The editor does not offer an add block on
+# stroke, but the writer must refuse anyway -- a config could arrive by import or by hand.
+$config{'backend'} = 'stroke';
+do './stroke-backend.pl'; die $@ if $@;
+my $st = { %$t, 'backend'=>'stroke' };
+my $r = eval { &canonical_to_stroke($st) };
+&ok($@ && !defined($r), "two children on a stroke conn must error, not silently drop one");
+$st->{'children'} = [ $t->{'children'}->[0] ];
+$r = eval { &canonical_to_stroke($st) };
+&ok(!$@, "one child on stroke is fine: ".($@||''));
+
+print "== a new child matches the file's own indentation ==\n";
+# The module's promise is that it does not reshape a file it did not write. The grammar
+# does not care about indentation (strongswan.conf(5): "Indentation is optional, you may
+# use tabs or spaces") -- but a four-space file sprouting tab-indented lines because
+# remotSwan added a child breaks that promise in spirit.
+{
+    my $f = "$fx/conf.d/spaced.conf";
+    open(my $x, ">", $f); print $x <<'C'; close($x);
+connections {
+    sp {
+        local_addrs = 198.51.100.20
+        remote_addrs = 203.0.113.10
+        local  { auth = psk }
+        remote { auth = psk }
+        children {
+            one {
+                local_ts = 10.0.0.0/24
+                remote_ts = 10.1.0.0/24
+            }
+        }
+    }
+}
+C
+    delete $WebminCore::FLC{$f};
+    my $save = $config{'swanctl_conf'};
+    $config{'swanctl_conf'} = $f;
+    my $tree = &get_swanctl_config();
+    my $conn = &swanctl_find_conn($tree, 'sp');
+    my $sp = &swanctl_to_canonical($tree, $conn);
+    push(@{$sp->{'children'}}, { 'name'=>'two', 'local_ts'=>['10.0.0.0/24'],
+                                 'remote_ts'=>['10.2.0.0/24'], 'mode'=>'tunnel',
+                                 'esp_proposals'=>[], 'strict'=>1,
+                                 'start_action'=>'none' });
+    &save_swanctl_tunnel($sp);
+    delete $WebminCore::FLC{$f};
+    my $out = slurp($f);
+    &ok($out !~ /\t/, "no TAB may appear in a space-indented file");
+    &ok($out =~ /\n            two \{/,
+        "the new child sits at the same depth as its sibling");
+    &ok($out =~ /\n                remote_ts = 10\.2\.0\.0\/24/,
+        "its settings match the sibling's depth too");
+    # and it must still be readable
+    my ($rt) = &list_swanctl_tunnels();
+    &is(scalar(@{$rt->{'children'}}), 2, "both children re-parse");
+    $config{'swanctl_conf'} = $save;
+}
+
+print "\n== $pass passed, $fail failed ==\n";
+exit($fail?1:0);

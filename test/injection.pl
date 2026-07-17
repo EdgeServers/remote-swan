@@ -22,7 +22,10 @@ my ($pass,$fail)=(0,0);
 # Popping the message off the end survives the collapse: an empty @_ means the match
 # returned nothing, i.e. it failed.
 sub ok { my $m = pop; my $c = @_ ? $_[0] : 0;
-         if($c){$pass++} else {$fail++; print "  FAIL: $m\n"} }
+         if($c){$pass++} else {$fail++; print "  FAIL: $m\n"}
+         # Return the CONDITION, not $pass++ -- post-increment yields the OLD value, so
+         # `&ok(...) or do {...}` fired on a PASSING assertion whenever $pass was still 0.
+         return $c ? 1 : 0; }
 
 my $p = "/tmp/rswan-inj.conf";
 open(my $h,">",$p); print $h <<'C'; close($h);

@@ -292,6 +292,34 @@ splice(@$lref, $n->{'line'}, $count);
 &renumber($root, $n->{'file'}, $n->{'line'}, -$count) if ($root);
 }
 
+# sw_child_indent(&parent)
+# The indentation a NEW member of this parent should use.
+#
+# Not simply parent+"\t". This module's whole promise is that it does not reshape a file
+# it did not write, and a config indented with four spaces sprouting tab-indented lines
+# because remotSwan added something breaks that in spirit even though the grammar does not
+# care (strongswan.conf(5): "Indentation is optional, you may use tabs or spaces").
+#
+# So: copy an existing sibling if there is one, otherwise infer one level from how the
+# parent itself is indented relative to ITS parent, and only fall back to a tab when the
+# file gives nothing to copy.
+sub sw_child_indent
+{
+my ($parent) = @_;
+return "\t" if (!$parent);
+foreach my $m (@{$parent->{'members'} || []}) {
+	return $m->{'indent'} if (defined($m->{'indent'}) && $m->{'indent'} ne '');
+	}
+my $gp = $parent->{'parent'};
+if ($gp && defined($gp->{'indent'}) && defined($parent->{'indent'}) &&
+    length($parent->{'indent'}) > length($gp->{'indent'}) &&
+    index($parent->{'indent'}, $gp->{'indent'}) == 0) {
+	my $unit = substr($parent->{'indent'}, length($gp->{'indent'}));
+	return $parent->{'indent'}.$unit;
+	}
+return (defined($parent->{'indent'}) ? $parent->{'indent'} : "")."\t";
+}
+
 # create_node(&parent, &node, &root)
 # Inserts a new node just before the parent's closing brace.
 #

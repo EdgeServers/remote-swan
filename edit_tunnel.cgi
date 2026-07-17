@@ -55,6 +55,7 @@ print &ui_hidden("new", $new);
 my @tabs = ( [ 'general',  $text{'edit_tgeneral'} ],
 	     [ 'local',    $text{'edit_tlocal'} ],
 	     [ 'remote',   $text{'edit_tremote'} ],
+	     [ 'nets',     $text{'edit_tnets'} ],
 	     [ 'crypto',   $text{'edit_tcrypto'} ],
 	     [ 'advanced', $text{'edit_tadvanced'} ] );
 print &ui_tabs_start(\@tabs, "tabs", "general", 1);
@@ -79,20 +80,6 @@ print &ui_table_row($text{'edit_version'},
 	&ui_select("version", $t->{'version'},
 		   [ [ 0, $text{'edit_verany'} ], [ 2, "IKEv2" ], [ 1, "IKEv1" ] ],
 		   1, 0, 0, $ro).&inherited_note($t, 'keyexchange'));
-
-print &ui_table_row($text{'edit_start'},
-	&ui_select("start_action", $c->{'start_action'},
-		   [ [ 'start', $text{'edit_startstart'} ],
-		     [ 'trap',  $text{'edit_starttrap'} ],
-		     [ 'none',  $text{'edit_startnone'} ] ], 1, 0, 0, $ro).
-	&inherited_note($t, 'auto'));
-
-print &ui_table_row($text{'edit_dpdaction'},
-	&ui_select("dpd_action", $c->{'dpd_action'},
-		   [ [ '', $text{'edit_dpdnone'} ], [ 'clear', 'clear' ],
-		     [ 'hold', 'hold' ], [ 'restart', 'restart' ],
-		     [ 'trap', 'trap' ] ], 1, 0, 1, $ro).
-	&inherited_note($t, 'dpdaction'));
 
 print &ui_table_row($text{'edit_dpddelay'},
 	&ui_opt_textbox("dpd_delay", $t->{'dpd_delay'}, 10, $text{'edit_dpddef'},
@@ -124,12 +111,6 @@ foreach my $side ('local', 'remote') {
 		&ui_opt_textbox($side."_id", $a0->{'id'}, 40, $text{'edit_idauto'},
 				undef, $ro).
 		" ".$text{'edit_idhint'}.&inherited_note($t, $p.'id'));
-
-	print &ui_table_row($text{'edit_ts_'.$side},
-		&ui_textbox($side."_ts", join(", ", @{$c->{$side eq 'local' ? 'local_ts'
-								       : 'remote_ts'} || []}),
-			    50, $ro).
-		" ".$text{'edit_tshint'}.&inherited_note($t, $p.'subnet'));
 
 	print &ui_table_hr();
 
@@ -169,6 +150,112 @@ foreach my $side ('local', 'remote') {
 	}
 
 # ---------------------------------------------------------------------------
+# Networks -- one block per child SA.
+#
+# A child is a traffic-selector pair plus the ESP settings that apply to it. Those fields
+# used to be scattered across four tabs, which worked only while there was exactly one
+# child to scatter. swanctl allows N children per connection, and a peer that keeps a
+# separate Phase 2 per network pair (FortiGate does) requires exactly that -- so a child
+# is edited here, as the single unit it actually is.
+#
+# No JavaScript: existing children render as filled blocks and one empty block is always
+# appended for adding another. save_tunnel.cgi keeps any block with traffic selectors in
+# it. That is the long-standing Webmin idiom and it degrades honestly.
+# ---------------------------------------------------------------------------
+print &ui_tabs_start_tab("tabs", "nets");
+
+my @kids = @{$t->{'children'} || []};
+@kids = ( { 'mode' => 'tunnel', 'strict' => 1, 'start_action' => 'start' } ) if (!@kids);
+
+# ipsec.conf has no way to express a second selector pair on one conn: it is one conn,
+# one pair. Rather than offer an "add" block that could only fail on save, say so.
+my $multi = $backend eq 'swanctl';
+if (!$multi) {
+	print &ui_alert_box($text{'edit_netsstroke'}, 'info');
+	}
+
+my $nblocks = $multi ? scalar(@kids) + 1 : 1;
+print &ui_hidden("nkids", $nblocks);
+
+for (my $i = 0; $i < $nblocks; $i++) {
+	my $k = $kids[$i] || { 'mode' => 'tunnel', 'strict' => 1, 'start_action' => 'none' };
+	my $isnew = $i >= scalar(@kids);
+	my $hdr = $isnew ? $text{'edit_netsadd'}
+			 : &text('edit_netsn', $i + 1,
+				 $k->{'name'} ? "<tt>".&html_escape($k->{'name'})."</tt>" : "");
+	print &ui_table_start($hdr, undef, 2);
+
+	print &ui_table_row($text{'edit_ts_local'},
+		&ui_textbox("ts_${i}_local", join(", ", @{$k->{'local_ts'} || []}), 50, $ro).
+		" ".$text{'edit_tshint'}.
+		($isnew ? "" : &inherited_note($t, 'leftsubnet')));
+	print &ui_table_row($text{'edit_ts_remote'},
+		&ui_textbox("ts_${i}_remote", join(", ", @{$k->{'remote_ts'} || []}), 50, $ro).
+		" ".$text{'edit_tshint'}.
+		($isnew ? "" : &inherited_note($t, 'rightsubnet')));
+
+	print &ui_table_row($text{'edit_esp'},
+		&ui_textbox("ts_${i}_esp", join(", ", @{$k->{'esp_proposals'} || []}), 50, $ro).
+		" ".$text{'edit_propshint'}.
+		($isnew ? "" : &inherited_note($t, 'esp')));
+	print &ui_table_row($text{'edit_espstrict'},
+		&ui_yesno_radio("ts_${i}_strict", $k->{'strict'} ? 1 : 0, 1, 0, $ro).
+		" ".$text{'edit_stricthint'});
+
+	print &ui_table_row($text{'edit_start'},
+		&ui_select("ts_${i}_start", $k->{'start_action'},
+			   [ [ 'start', $text{'edit_startstart'} ],
+			     [ 'trap',  $text{'edit_starttrap'} ],
+			     [ 'none',  $text{'edit_startnone'} ] ], 1, 0, 0, $ro).
+		($isnew ? "" : &inherited_note($t, 'auto')));
+
+	print &ui_table_row($text{'edit_dpdaction'},
+		&ui_select("ts_${i}_dpd", $k->{'dpd_action'},
+			   [ [ '', $text{'edit_dpdnone'} ], [ 'clear', 'clear' ],
+			     [ 'hold', 'hold' ], [ 'restart', 'restart' ],
+			     [ 'trap', 'trap' ] ], 1, 0, 1, $ro).
+		($isnew ? "" : &inherited_note($t, 'dpdaction')));
+
+	print &ui_table_row($text{'edit_mode'},
+		&ui_select("ts_${i}_mode", $k->{'mode'} || 'tunnel',
+			   [ [ 'tunnel', $text{'edit_modetunnel'} ],
+			     [ 'transport', $text{'edit_modetransport'} ],
+			     [ 'pass', $text{'edit_modepass'} ],
+			     [ 'drop', $text{'edit_modedrop'} ] ], 1, 0, 0, $ro).
+		($isnew ? "" : &inherited_note($t, 'type')));
+
+	print &ui_table_row($text{'edit_childrekey'},
+		&ui_opt_textbox("ts_${i}_rekey",
+				$i == 0 ? ($k->{'rekey_time'} || $t->{'child_rekey_time'})
+					: $k->{'rekey_time'},
+				10, $text{'edit_deflt'}, undef, $ro)." ".$text{'edit_timehint'}.
+		($isnew ? "" : &inherited_note($t, 'keylife')));
+	print &ui_table_row($text{'edit_childlife'},
+		&ui_opt_textbox("ts_${i}_life",
+				$i == 0 ? ($k->{'life_time'} || $t->{'child_life_time'})
+					: $k->{'life_time'},
+				10, $text{'edit_deflt'}, undef, $ro)." ".$text{'edit_timehint'});
+
+	# The name is what swanctl calls the child SA, and what `swanctl --initiate --child`
+	# takes. Only worth showing once there is more than one to tell apart.
+	if ($multi && (!$isnew || scalar(@kids) > 1)) {
+		print &ui_table_row($text{'edit_netsname'},
+			&ui_opt_textbox("ts_${i}_name", $k->{'name'}, 30,
+					$text{'edit_netsnameauto'}, undef, $ro).
+			" ".$text{'edit_netsnamehint'});
+		}
+
+	# Deleting is emptying the selectors, but that is not discoverable, so say it.
+	if (!$isnew && $multi && scalar(@kids) > 1 && !$ro) {
+		print &ui_table_row($text{'edit_netsdel'},
+			&ui_checkbox("ts_${i}_del", 1, $text{'edit_netsdelyes'}, 0));
+		}
+
+	print &ui_table_end();
+	}
+print &ui_tabs_end_tab("tabs", "nets");
+
+# ---------------------------------------------------------------------------
 print &ui_tabs_start_tab("tabs", "crypto");
 # ---------------------------------------------------------------------------
 print &ui_table_start($text{'edit_hcrypto'}, undef, 2);
@@ -180,14 +267,6 @@ print &ui_table_row($text{'edit_ikestrict'},
 	&ui_yesno_radio("ike_strict", $t->{'ike_strict'} ? 1 : 0, 1, 0, $ro).
 	" ".$text{'edit_stricthint'});
 
-print &ui_table_row($text{'edit_esp'},
-	&ui_textbox("esp_proposals", join(", ", @{$c->{'esp_proposals'} || []}), 50, $ro).
-	" ".$text{'edit_propshint'}.&inherited_note($t, 'esp'));
-print &ui_table_row($text{'edit_espstrict'},
-	&ui_yesno_radio("esp_strict", $c->{'strict'} ? 1 : 0, 1, 0, $ro).
-	" ".$text{'edit_stricthint'});
-
-print &ui_table_hr();
 
 # Lifetimes. The model holds swanctl semantics: rekey_time is the SOFT rekey point,
 # life_time the HARD expiry. On the stroke backend these are converted to/from
@@ -200,14 +279,6 @@ print &ui_table_row($text{'edit_ikerekey'},
 print &ui_table_row($text{'edit_ikelife'},
 	&ui_opt_textbox("life_time", $t->{'life_time'}, 10, $text{'edit_deflt'},
 			undef, $ro)." ".$text{'edit_timehint'});
-print &ui_table_row($text{'edit_childrekey'},
-	&ui_opt_textbox("child_rekey_time", $t->{'child_rekey_time'}, 10,
-			$text{'edit_deflt'}, undef, $ro)." ".$text{'edit_timehint'}.
-	&inherited_note($t, 'keylife'));
-print &ui_table_row($text{'edit_childlife'},
-	&ui_opt_textbox("child_life_time", $t->{'child_life_time'}, 10,
-			$text{'edit_deflt'}, undef, $ro)." ".$text{'edit_timehint'});
-
 print &ui_table_end();
 print &ui_tabs_end_tab("tabs", "crypto");
 
@@ -215,14 +286,6 @@ print &ui_tabs_end_tab("tabs", "crypto");
 print &ui_tabs_start_tab("tabs", "advanced");
 # ---------------------------------------------------------------------------
 print &ui_table_start($text{'edit_hadvanced'}, undef, 2);
-
-print &ui_table_row($text{'edit_mode'},
-	&ui_select("mode", $c->{'mode'} || 'tunnel',
-		   [ [ 'tunnel', $text{'edit_modetunnel'} ],
-		     [ 'transport', $text{'edit_modetransport'} ],
-		     [ 'pass', $text{'edit_modepass'} ],
-		     [ 'drop', $text{'edit_modedrop'} ] ], 1, 0, 0, $ro).
-	&inherited_note($t, 'type'));
 
 print &ui_table_row($text{'edit_mobike'},
 	&ui_select("mobike", defined($t->{'mobike'}) ? $t->{'mobike'} : '',

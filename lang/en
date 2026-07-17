@@ -468,3 +468,16 @@ log_raw=Edited configuration file $1
 log_import=Imported $1 tunnel(s)
 log_convert=Converted $1 tunnel(s) to swanctl
 index_addtun=Add a new IPsec tunnel.
+
+edit_tnets=Networks
+edit_netsn=Traffic selector pair $1 $2
+edit_netsadd=Add another traffic selector pair
+edit_netsname=Name for this pair
+edit_netsnameauto=Derive from tunnel name
+edit_netsnamehint=<i>what StrongSwan calls this child connection, and what you name when bringing it up individually</i>
+edit_netsdel=Remove this pair?
+edit_netsdelyes=Yes, delete it when saving
+edit_netsstroke=The legacy ipsec.conf format defines one traffic selector pair per tunnel, so only one can be set here. Several networks can still go in each field, comma separated. If the far end needs a genuinely separate Phase 2 per network pair, that requires the swanctl backend.
+save_enots=A tunnel needs at least one traffic selector pair - the networks it carries.
+save_echildname=A traffic selector pair's name must start with a letter or digit, and contain only letters, digits, dots, dashes and underscores.
+save_echilddup=Two traffic selector pairs are both named $1. Names must be unique within a tunnel, or StrongSwan keeps only one of them.

@@ -15,7 +15,10 @@ my ($pass,$fail)=(0,0);
 # Popping the message off the end survives the collapse: an empty @_ means the match
 # returned nothing, i.e. it failed.
 sub ok { my $m = pop; my $c = @_ ? $_[0] : 0;
-         if($c){$pass++} else {$fail++; print "  FAIL: $m\n"} }
+         if($c){$pass++} else {$fail++; print "  FAIL: $m\n"}
+         # Return the CONDITION, not $pass++ -- post-increment yields the OLD value, so
+         # `&ok(...) or do {...}` fired on a PASSING assertion whenever $pass was still 0.
+         return $c ? 1 : 0; }
 sub is { my ($g,$w,$m)=@_; &ok(defined($g)&&$g eq $w,"$m: got '".(defined($g)?$g:'undef')."' want '$w'"); }
 my $fx="/tmp/rswan-pools"; system("rm","-rf",$fx); mkdir($fx); mkdir("$fx/conf.d");
 sub slurp { my ($p)=@_; do { local $/; open(my $h,"<",$p); my $x=<$h>; close($h); $x } }

@@ -11,7 +11,10 @@ do './remotswan-lib.pl'; die $@ if $@;
 
 my ($pass,$fail)=(0,0);
 sub ok { my $m = pop; my $c = @_ ? $_[0] : 0;
-         if($c){$pass++} else {$fail++; print "  FAIL: $m\n"} }
+         if($c){$pass++} else {$fail++; print "  FAIL: $m\n"}
+         # Return the CONDITION, not $pass++ -- post-increment yields the OLD value, so
+         # `&ok(...) or do {...}` fired on a PASSING assertion whenever $pass was still 0.
+         return $c ? 1 : 0; }
 my $fx="/tmp/rswan-raw"; system("rm","-rf",$fx); mkdir($fx);
 
 $config{'backend'} = 'stroke';

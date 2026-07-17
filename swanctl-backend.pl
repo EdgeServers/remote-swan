@@ -503,7 +503,7 @@ foreach my $e (@$new) {
 			$n = { 'name' => $p, 'value' => '', 'section' => 1,
 			       'members' => [ ], 'parent' => $parent,
 			       'file' => $parent->{'file'},
-			       'indent' => $parent->{'indent'}."\t",
+			       'indent' => &sw_child_indent($parent),
 			       'path' => [ @{$parent->{'path'}}, $p ] };
 			&create_node($parent, $n, $tree);
 			push(@{$parent->{'members'}}, $n);
@@ -512,7 +512,7 @@ foreach my $e (@$new) {
 		}
 	my $n = { 'name' => $leaf, 'value' => $nv, 'section' => 0,
 		  'parent' => $parent, 'file' => $parent->{'file'},
-		  'indent' => $parent->{'indent'}."\t",
+		  'indent' => &sw_child_indent($parent),
 		  'path' => [ @{$parent->{'path'}}, $leaf ] };
 	&create_node($parent, $n, $tree);
 	push(@{$parent->{'members'}}, $n);
@@ -566,45 +566,51 @@ sub swanctl_render_conn
 my ($t, $ind) = @_;
 my $pairs = &canonical_to_swanctl($t);
 
-# Group by parent path, preserving first-seen order so the output reads like something
-# a person would write rather than following hash order.
-my (%bypath, @order);
+# Build a real NESTED tree from the flat paths, so repeated parents share one section.
+#
+# The first version emitted a section chain per leaf group, which is fine while every
+# parent appears once. Give it four children -- children.p1.*, children.p2.* ... -- and
+# it wrote four separate `children { }` blocks inside one connection, and only the last
+# survived a re-parse. That went unnoticed because until the traffic-selector repeater
+# existed, nothing could create a tunnel with more than one child.
+my $root = { 'v' => [ ], 's' => { }, 'o' => [ ] };
 foreach my $e (@$pairs) {
 	my ($path, $val) = @$e;
 	next if (!defined($val) || $val eq '');
 	my @p = @$path;
 	my $leaf = pop(@p);
-	my $key = join("\0", @p);
-	push(@order, $key) if (!exists($bypath{$key}));
-	push(@{$bypath{$key}}, [ $leaf, $val ]);
+	my $node = $root;
+	foreach my $seg (@p) {
+		if (!$node->{'s'}->{$seg}) {
+			$node->{'s'}->{$seg} = { 'v' => [ ], 's' => { }, 'o' => [ ] };
+			push(@{$node->{'o'}}, $seg);      # first-seen order
+			}
+		$node = $node->{'s'}->{$seg};
+		}
+	push(@{$node->{'v'}}, [ $leaf, $val ]);
 	}
 
 my @out = ($ind.$t->{'name'}." {");
-# Direct settings first, then subsections -- charon does not care, but a reader does.
-foreach my $key (sort { length($a) <=> length($b) || $a cmp $b } @order) {
-	my @p = $key eq '' ? ( ) : split(/\0/, $key);
-	my $depth = scalar(@p);
-	if (!$depth) {
-		push(@out, $ind."\t".$_->[0]." = ".$_->[1]) foreach (@{$bypath{$key}});
-		}
-	}
-foreach my $key (@order) {
-	next if ($key eq '');
-	my @p = split(/\0/, $key);
-	# Open each section in the path that is not already open.
-	my $pad = $ind;
-	foreach my $i (0 .. $#p) {
-		$pad .= "\t";
-		push(@out, $pad.$p[$i]." {");
-		}
-	$pad .= "\t";
-	push(@out, $pad.$_->[0]." = ".$_->[1]) foreach (@{$bypath{$key}});
-	for (my $i = $#p; $i >= 0; $i--) {
-		$pad =~ s/\t$//;
-		push(@out, $pad."}");
-		}
-	}
+push(@out, &swanctl_render_node($root, $ind."\t"));
 push(@out, $ind."}");
+return @out;
+}
+
+# swanctl_render_node(&node, indent)
+# Settings first, then subsections in first-seen order -- charon does not care, a reader
+# does, and stable output keeps diffs honest.
+sub swanctl_render_node
+{
+my ($node, $ind) = @_;
+my @out;
+foreach my $v (@{$node->{'v'}}) {
+	push(@out, $ind.$v->[0]." = ".$v->[1]);
+	}
+foreach my $k (@{$node->{'o'}}) {
+	push(@out, $ind.$k." {");
+	push(@out, &swanctl_render_node($node->{'s'}->{$k}, $ind."\t"));
+	push(@out, $ind."}");
+	}
 return @out;
 }
 
@@ -717,7 +723,7 @@ foreach my $w (@want) {
 		next;
 		}
 	my $new = { 'name' => $k, 'value' => $v, 'section' => 0, 'parent' => $fresh,
-		    'file' => $fresh->{'file'}, 'indent' => $fresh->{'indent'}."\t",
+		    'file' => $fresh->{'file'}, 'indent' => &sw_child_indent($fresh),
 		    'path' => [ @{$fresh->{'path'}}, $k ] };
 	&create_node($fresh, $new, $tree);
 	push(@{$fresh->{'members'}}, $new);
@@ -891,7 +897,7 @@ foreach my $w (@want) {
 		next;
 		}
 	my $new = { 'name' => $k, 'value' => $v, 'section' => 0, 'parent' => $fresh,
-		    'file' => $fresh->{'file'}, 'indent' => $fresh->{'indent'}."\t",
+		    'file' => $fresh->{'file'}, 'indent' => &sw_child_indent($fresh),
 		    'path' => [ @{$fresh->{'path'}}, $k ] };
 	&create_node($fresh, $new, $tree);
 	push(@{$fresh->{'members'}}, $new);

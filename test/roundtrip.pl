@@ -33,7 +33,8 @@ my ($pass, $fail) = (0, 0);
 # See the note in test/stroke.pl: a failing regex match in list context returns (),
 # collapsing the args so the message lands in $c and a FAILING assertion PASSES.
 sub ok   { my $m = pop; my $c = @_ ? $_[0] : 0;
-           if($c){$pass++} else {$fail++; print "  FAIL: $m\n"} }
+           if($c){$pass++} else {$fail++; print "  FAIL: $m\n"}
+           return $c ? 1 : 0; }
 sub note { print "  $_[0]\n"; }
 
 # ---------------------------------------------------------------- helpers

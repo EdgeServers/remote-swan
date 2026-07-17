@@ -62,8 +62,76 @@ $in{'kind'} =~ /^(site|roadwarrior)$/ || &error($text{'save_ekind'});
 $t->{'kind'} = $in{'kind'};
 $t->{'version'} = $in{'version'};
 
-my $c = $t->{'children'}->[0] ||= { };
-$c->{'name'} ||= $in{'name'};
+# ---------------------------------------------------------------------------
+# Children (traffic-selector pairs)
+#
+# The editor renders one block per child plus a blank one for adding. A block counts as a
+# child if it has any traffic selector in it; the blank one is simply ignored when left
+# alone. Existing order is preserved, because swanctl child order is visible to the peer.
+# ---------------------------------------------------------------------------
+my @children;
+my $nkids = int($in{'nkids'}) || 1;
+for (my $i = 0; $i < $nkids; $i++) {
+	next if ($in{"ts_${i}_del"});
+	my @lts = &split_list($in{"ts_${i}_local"});
+	my @rts = &split_list($in{"ts_${i}_remote"});
+	# An empty block is the "add another" slot, left alone. Not an error.
+	next if (!@lts && !@rts);
+
+	foreach my $s (@lts, @rts) {
+		my $err = &validate_subnet($s);
+		$err && &error($err);
+		}
+
+	my $ck = { 'local_ts' => \@lts,
+		   'remote_ts' => \@rts,
+		   'mode' => $in{"ts_${i}_mode"},
+		   'esp_proposals' => [ &split_list($in{"ts_${i}_esp"}) ],
+		   'strict' => $in{"ts_${i}_strict"},
+		   'start_action' => $in{"ts_${i}_start"},
+		   'dpd_action' => $in{"ts_${i}_dpd"} };
+
+	# Durations are per child. Validate here so a typo is an error message rather than
+	# a charon config-load failure the user has to go and read the log for.
+	foreach my $f ('rekey', 'life') {
+		my $key = $f eq 'rekey' ? 'rekey_time' : 'life_time';
+		if ($in{"ts_${i}_${f}_def"}) { $ck->{$key} = undef; next; }
+		my $v = $in{"ts_${i}_${f}"};
+		$v =~ s/^\s+|\s+$//g;
+		if ($v ne '' && !defined(&parse_duration($v))) {
+			&error(&text('save_etime', &html_escape($v)));
+			}
+		$ck->{$key} = $v eq '' ? undef : $v;
+		}
+	if (defined($ck->{'rekey_time'}) && defined($ck->{'life_time'}) &&
+	    &parse_duration($ck->{'rekey_time'}) >= &parse_duration($ck->{'life_time'})) {
+		&error($text{'save_echildrekey'});
+		}
+
+	# A child's name is what `swanctl --initiate --child` takes, so it has the same
+	# constraints as a tunnel name. Default it from the tunnel, numbering extras so
+	# two children never collide.
+	my $nm = $in{"ts_${i}_name_def"} ? undef : $in{"ts_${i}_name"};
+	if (defined($nm) && $nm ne '') {
+		$nm =~ /^[A-Za-z0-9][A-Za-z0-9_.\-]*$/ || &error($text{'save_echildname'});
+		$ck->{'name'} = $nm;
+		}
+	else {
+		$ck->{'name'} = @children ? $in{'name'}."-".(scalar(@children) + 1)
+					  : $in{'name'};
+		}
+	push(@children, $ck);
+	}
+@children || &error($text{'save_enots'});
+
+# Names must be unique within the connection, or swanctl silently keeps only one.
+my %seen;
+foreach my $ck (@children) {
+	$seen{$ck->{'name'}}++ && &error(&text('save_echilddup', &html_escape($ck->{'name'})));
+	}
+
+$t->{'children'} = \@children;
+my $c = $children[0];
 
 # Endpoints
 foreach my $side ('local', 'remote') {
@@ -80,16 +148,6 @@ foreach my $side ('local', 'remote') {
 	my $err = &validate_endpoint($a);
 	$err && &error($err);
 	$t->{$side}->{'addrs'} = $a eq '' ? '%any' : $a;
-	}
-
-# Traffic selectors
-foreach my $side ('local', 'remote') {
-	my @ts = &split_list($in{$side.'_ts'});
-	foreach my $s (@ts) {
-		my $err = &validate_subnet($s);
-		$err && &error($err);
-		}
-	$c->{$side eq 'local' ? 'local_ts' : 'remote_ts'} = \@ts;
 	}
 
 # Auth rounds. Order matters: round 1 then round 2, matching leftauth/leftauth2 and
@@ -116,16 +174,10 @@ $t->{'pools'} = [ &split_list($in{'pools'}) ];
 # Crypto
 $t->{'proposals'} = [ &split_list($in{'proposals'}) ];
 $t->{'ike_strict'} = $in{'ike_strict'};
-$c->{'esp_proposals'} = [ &split_list($in{'esp_proposals'}) ];
-$c->{'strict'} = $in{'esp_strict'};
-$c->{'mode'} = $in{'mode'};
-$c->{'start_action'} = $in{'start_action'};
-$c->{'dpd_action'} = $in{'dpd_action'};
 
 # Durations. Validate the format here so a typo becomes an error message rather than a
 # charon config-load failure the user has to go read the log for.
-foreach my $f ('dpd_delay', 'rekey_time', 'life_time',
-	       'child_rekey_time', 'child_life_time') {
+foreach my $f ('dpd_delay', 'rekey_time', 'life_time') {
 	if ($in{$f.'_def'}) {
 		$t->{$f} = undef;
 		next;
@@ -138,8 +190,7 @@ foreach my $f ('dpd_delay', 'rekey_time', 'life_time',
 	$t->{$f} = $v eq '' ? undef : $v;
 	}
 # A soft rekey at or after the hard expiry means the SA can never rekey -- it just dies.
-foreach my $p ([ 'rekey_time', 'life_time', 'save_eikerekey' ],
-	       [ 'child_rekey_time', 'child_life_time', 'save_echildrekey' ]) {
+foreach my $p ([ 'rekey_time', 'life_time', 'save_eikerekey' ]) {
 	my ($rk, $lf, $msg) = @$p;
 	next if (!defined($t->{$rk}) || !defined($t->{$lf}));
 	&error($text{$msg}) if (&parse_duration($t->{$rk}) >= &parse_duration($t->{$lf}));
@@ -148,7 +199,6 @@ foreach my $p ([ 'rekey_time', 'life_time', 'save_eikerekey' ],
 $t->{'dpd_timeout'} = $t->{'dpd_timeout'};
 $t->{'mobike'} = $in{'mobike'} eq '' ? undef : $in{'mobike'};
 $t->{'encap'} = $in{'encap'} eq '' ? undef : $in{'encap'};
-$c->{'dpd_action'} = $in{'dpd_action'};
 
 # ---------------------------------------------------------------------------
 # Save
