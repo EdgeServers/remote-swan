@@ -330,3 +330,23 @@ certs_dpkcs12=PKCS#12 containers (hold private keys)
 certs_dbliss=BLISS private keys
 
 log_upload_cert=Uploaded certificate $1
+
+sw_eaddfile_rel=The file to add new swanctl tunnels to must be an absolute path.
+sw_eaddfile_out=$1 is outside $2. StrongSwan's AppArmor profile only lets swanctl read files under its own configuration directory, so a tunnel written there would be saved successfully and then silently never loaded by the daemon. Choose a path inside $2.
+
+acl_tunnels=Can edit IPsec tunnels?
+acl_secrets=Can view and edit secrets and keys?
+acl_certs=Can manage certificates?
+acl_apply=Can apply configuration to the running daemon?
+acl_control=Can start, stop and restart the IPsec daemon?
+acl_up=Can bring individual tunnels up and down?
+acl_logs=Can view IPsec logs?
+acl_raw=Can edit configuration files directly?
+acl_sysinfo=Can see IPsec status on the Webmin dashboard?
+acl_edit=Yes, view and edit
+acl_view=View only
+acl_none=No access
+
+sysinfo_stopped=IPsec daemon stopped, $1 tunnel(s) configured
+sysinfo_some=$1 of $2 IPsec tunnels established
+sysinfo_all=All $1 IPsec tunnels established

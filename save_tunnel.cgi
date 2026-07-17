@@ -153,8 +153,12 @@ $c->{'dpd_action'} = $in{'dpd_action'};
 # ---------------------------------------------------------------------------
 # Save
 # ---------------------------------------------------------------------------
-my $file = $t->{'file'} || ($backend eq 'swanctl' ? $config{'swanctl_addfile'}
-						  : $config{'ipsec_conf'});
+# For a new tunnel this is the file it will land in. Go through swanctl_addfile() rather
+# than reading the setting directly, so an addfile outside /etc/swanctl -- which charon
+# would silently never load, thanks to AppArmor -- is refused here rather than discovered
+# later as a tunnel that saved fine and does nothing.
+my $file = $t->{'file'} ||
+	   ($backend eq 'swanctl' ? &swanctl_addfile() : $config{'ipsec_conf'});
 &lock_file($file);
 if ($new) {
 	&create_tunnel($t);

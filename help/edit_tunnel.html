@@ -1,0 +1,45 @@
+<header>Editing a tunnel</header>
+
+<h3>Inherited settings</h3>
+
+A greyed-out value marked <i>(inherited from ...)</i> is not set on this tunnel: it comes
+from <tt>conn %default</tt>, from an <tt>also=</tt> reference, or from a swanctl
+<tt>:</tt> reference. The tunnel uses that value, but does not define it.
+
+Leaving such a field alone keeps it linked to its source, so changing the source later
+still changes this tunnel. Typing a different value defines it <i>on this tunnel</i>,
+overriding the inherited one from then on.
+
+<h3>Rekey and delete times</h3>
+
+These are two different things, and mixing them up is a common way to break a working
+tunnel:
+
+<ul>
+<li><b>Rekey after</b> &mdash; when StrongSwan negotiates fresh keys. The tunnel stays up.
+<li><b>Delete after</b> &mdash; the hard lifetime. The SA is destroyed at this point
+whatever happens.
+</ul>
+
+The rekey time must be shorter than the delete time, or the SA can never rekey and simply
+dies when it expires. This module refuses to save that combination.
+
+<b>Note for ipsec.conf users:</b> <tt>ipsec.conf</tt> does not describe lifetimes this
+way. It has <tt>ikelifetime</tt>/<tt>keylife</tt> (hard limits) and <tt>rekeymargin</tt>
+(how long before expiry to rekey). This module converts between the two, so what you see
+here is the real rekey point, not the raw file value.
+
+<h3>Proposals</h3>
+
+A proposal is a cipher suite, like <tt>aes256-sha256-modp2048</tt>. Leaving the field
+empty uses StrongSwan's defaults, which are sensible.
+
+<b>Reject proposals not listed</b> controls whether the peer may negotiate something you
+did not list. Answering No lets StrongSwan fall back to its built-in defaults, which may
+be weaker than what you chose.
+
+<h3>Traffic selectors</h3>
+
+The networks carried by the tunnel, as comma-separated CIDR &mdash; IPv4 or IPv6. For a
+road-warrior connection, the remote networks are usually left empty and the clients are
+given addresses from an address pool instead.

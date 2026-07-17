@@ -1,0 +1,38 @@
+<header>StrongSwan IPsec VPN</header>
+
+This module manages <b>StrongSwan</b> IPsec tunnels: site-to-site links between two
+networks, and road-warrior connections for clients dialling in.
+
+<h3>Two backends</h3>
+
+StrongSwan can be configured two ways, and this module handles both, choosing whichever
+your system actually uses:
+
+<ul>
+<li><b>swanctl / vici</b> &mdash; the modern stack. Configuration lives in
+<tt>/etc/swanctl/swanctl.conf</tt> and <tt>/etc/swanctl/conf.d/</tt>, and the daemon runs
+as <tt>strongswan.service</tt>. This is what upstream develops against.
+<li><b>ipsec.conf / stroke</b> &mdash; the legacy stack, configured in
+<tt>/etc/ipsec.conf</tt> and run by <tt>strongswan-starter.service</tt>. It is deprecated
+upstream and removed in StrongSwan 6.
+</ul>
+
+The banner at the top of the main page always names which one is in use, which unit it
+belongs to, and which file is being edited.
+
+<h3>Both stacks installed</h3>
+
+Installing <tt>strongswan-swanctl</tt> does not remove <tt>strongswan-starter</tt>, so
+having both present is normal and harmless. What is <i>not</i> harmless is both
+<b>running</b>: each starts its own copy of the charon daemon, both bind the same kernel
+IPsec sockets, and neither systemd unit declares a conflict with the other, so nothing
+stops it happening. If this module finds two daemons running it will say so in red and
+refuse to save any configuration change until one is stopped, because no configuration
+written in that state has a predictable effect.
+
+<h3>Your existing configuration is safe</h3>
+
+This module edits configuration files in place, changing only the lines it needs to. Your
+comments, the order you wrote directives in, and any setting this module does not manage
+are left exactly as they are. The tunnel editor's <i>Advanced</i> tab lists anything it
+found but does not manage, so you can see what it is leaving alone.

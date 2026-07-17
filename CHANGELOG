@@ -1,0 +1,6 @@
+---- Changes since 1.0 ----
+Initial release.
+Manages StrongSwan site-to-site and road-warrior tunnels via either the modern
+swanctl/vici stack or the legacy ipsec.conf/stroke stack, chosen automatically.
+Edits configuration in place, preserving comments, ordering and unmanaged directives.
+Detects and refuses to write while two charon daemons are running.

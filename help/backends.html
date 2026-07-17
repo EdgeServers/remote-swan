@@ -1,0 +1,28 @@
+<header>swanctl and ipsec.conf</header>
+
+<h3>Which one am I using?</h3>
+
+The module decides by looking at what is actually <b>running</b>, not at which files
+exist. <tt>/etc/ipsec.conf</tt> exists on a stock install even when nothing reads it, so
+its presence proves nothing.
+
+If neither daemon is running, the module prefers whichever stack has real configuration;
+failing that, the modern one. You can pin the choice in the module configuration.
+
+<h3>What the difference means for you</h3>
+
+The modern <tt>swanctl</tt> stack can express things <tt>ipsec.conf</tt> cannot: several
+traffic-selector pairs on one connection, and more than two authentication rounds per
+side. If you are on the legacy stack and ask for one of those, this module will refuse to
+save rather than quietly drop part of your configuration.
+
+<h3>Moving to swanctl</h3>
+
+Install <tt>strongswan-swanctl</tt> and <tt>charon-systemd</tt>, then <b>disable the old
+daemon before starting the new one</b>:
+
+<pre>systemctl disable --now strongswan-starter
+systemctl enable --now strongswan</pre>
+
+Both running at once is a broken state: two charon daemons, one kernel IPsec database, no
+arbitration between them.

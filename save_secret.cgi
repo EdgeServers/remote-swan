@@ -50,8 +50,8 @@ else {
 		}
 	}
 
-my $file = $s->{'confile'} || ($s->{'backend'} eq 'swanctl' ? $config{'swanctl_addfile'}
-							    : $config{'ipsec_secrets'});
+my $file = $s->{'confile'} ||
+	   (&detect_backend() eq 'swanctl' ? &swanctl_addfile() : $config{'ipsec_secrets'});
 &lock_file($file);
 if ($new) { &create_secret($s); } else { &save_secret($s); }
 &unlock_file($file);

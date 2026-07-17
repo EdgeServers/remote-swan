@@ -18,6 +18,11 @@ my ($pass,$fail)=(0,0);
 sub ok { my ($c,$m)=@_; if($c){$pass++} else {$fail++; print "  FAIL: $m\n"} }
 sub is { my ($g,$w,$m)=@_; &ok(defined($g)&&$g eq $w, "$m: got '".(defined($g)?$g:'undef')."' want '$w'"); }
 my $fx="/tmp/rswan-sw"; mkdir($fx);
+# swanctl_addfile() refuses any add-file outside swanctl_dir, because AppArmor confines
+# swanctl to reading its own tree. The fixture tree therefore has to BE swanctl_dir --
+# pointing swanctl_dir at /etc/swanctl while writing fixtures to /tmp would (correctly)
+# be refused.
+$config{'swanctl_dir'} = $fx;
 sub fixture { my ($n,$c)=@_; my $p="$fx/$n"; open(my $h,">",$p); print $h $c; close($h);
               delete $WebminCore::FLC{$p}; return $p; }
 sub slurp { my ($p)=@_; do { local $/; open(my $h,"<",$p); my $x=<$h>; close($h); $x } }

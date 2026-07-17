@@ -1,0 +1,20 @@
+<header>Certificates</header>
+
+Certificates and keys are read from the directories StrongSwan expects them in. The
+directory matters: a CA certificate placed in the host-certificate directory will not be
+found.
+
+<h3>Private keys are never downloadable</h3>
+
+This module will not serve private key material over the web interface, from any
+directory, under any filename. Keys are listed so you can see they exist; their contents
+are not shown and there is no download link.
+
+Note that <tt>/etc/swanctl/pkcs12/</tt> is world-readable on a stock install even though
+PKCS#12 containers hold private keys. This module treats it as private regardless of its
+permissions.
+
+<h3>Expiry</h3>
+
+The expiry column turns red within 30 days. An expired certificate is one of the most
+common reasons a tunnel that has worked for a year suddenly stops.

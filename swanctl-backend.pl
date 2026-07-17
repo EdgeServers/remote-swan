@@ -21,6 +21,66 @@
 do './swanctl-parse-lib.pl';
 &error(&text('err_backendload', 'swanctl-parse-lib.pl', "$@")) if ($@);
 
+# swanctl_addfile()
+# The file new connections and secrets are written to, validated.
+#
+# AppArmor confines swanctl to reading /etc/swanctl/**, /etc/strongswan.conf and
+# /etc/strongswan.d/** (/etc/apparmor.d/usr.sbin.swanctl, shipped by strongswan-swanctl).
+# Verified from the kernel audit log -- as root, with the file world-readable:
+#
+#   apparmor="DENIED" operation="open" profile="/usr/sbin/swanctl"
+#   name="/tmp/sw-confd/remotswan.conf" requested_mask="r" denied_mask="r" fsuid=0
+#
+# swanctl_addfile is a user-editable module setting. Pointed outside the swanctl
+# directory, remotSwan would write the file, report success, and charon would silently
+# never load it -- and swanctl's own error is the thoroughly misleading "failed to open
+# config file", which points at permissions or a typo rather than at confinement.
+#
+# Checked here rather than only in config_post_save, because the setting can also be
+# hand-edited into /etc/webmin/remotswan/config, and because this is where being wrong
+# actually costs something.
+sub swanctl_addfile
+{
+my $f = $config{'swanctl_addfile'} || $config{'swanctl_conf'};
+my $dir = $config{'swanctl_dir'};
+my $err = &check_swanctl_addfile($f, $dir);
+$err && &error($err);
+return $f;
+}
+
+# check_swanctl_addfile(file, dir)
+# Error string, or undef. Split out so config_info.pl can reuse it.
+sub check_swanctl_addfile
+{
+my ($f, $dir) = @_;
+$dir ||= $config{'swanctl_dir'};
+return $text{'sw_eaddfile_rel'} if ($f !~ m{^/});
+# Compare canonical paths so /etc/swanctl/../tmp/x cannot pass a naive prefix test.
+my $cf = &swanctl_canon($f);
+my $cd = &swanctl_canon($dir);
+$cd =~ s{/$}{};
+return &text('sw_eaddfile_out', "<tt>".&html_escape($f)."</tt>",
+	     "<tt>".&html_escape($dir)."</tt>")
+	if ($cf !~ m{^\Q$cd\E/});
+return undef;
+}
+
+# swanctl_canon(path)
+# Textual canonicalisation: collapse //, resolve . and .. without touching the disk (the
+# file may not exist yet, so abs_path is no use).
+sub swanctl_canon
+{
+my ($p) = @_;
+$p =~ s{/+}{/}g;
+my @out;
+foreach my $c (split(m{/}, $p, -1)) {
+	next if ($c eq '.' || $c eq '');
+	if ($c eq '..') { pop(@out); next; }
+	push(@out, $c);
+	}
+return "/".join("/", @out);
+}
+
 # get_swanctl_config()
 # Parses swanctl.conf and everything it includes.
 sub get_swanctl_config
@@ -468,7 +528,7 @@ return $changed ? 1 : 0;
 sub create_swanctl_tunnel
 {
 my ($t) = @_;
-my $file = $config{'swanctl_addfile'} || $config{'swanctl_conf'};
+my $file = &swanctl_addfile();
 my $dir = $file; $dir =~ s{/[^/]*$}{};
 -d $dir || &make_dir($dir, 0750);
 if (!-e $file) {
@@ -671,7 +731,7 @@ return $changed ? 1 : 0;
 sub create_swanctl_secret
 {
 my ($s) = @_;
-my $file = $config{'swanctl_addfile'} || $config{'swanctl_conf'};
+my $file = &swanctl_addfile();
 my $dir = $file; $dir =~ s{/[^/]*$}{};
 -d $dir || &make_dir($dir, 0750);
 if (!-e $file) {

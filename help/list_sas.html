@@ -1,0 +1,32 @@
+<header>Live IPsec connections</header>
+
+This page shows what the StrongSwan daemon is doing <i>right now</i>, which is not the
+same as what is configured. A tunnel can be configured perfectly and appear nowhere here,
+because nothing has tried to bring it up yet.
+
+<h3>The two kinds of row</h3>
+
+<ul>
+<li><b>IKE SA</b> &mdash; the negotiated relationship with the peer. This is what
+authenticates the two ends to each other.
+<li><b>Child SA</b> &mdash; indented beneath its IKE SA. This is what actually carries
+traffic. One IKE SA can have several.
+</ul>
+
+An IKE SA with no child SA means the two ends agree who each other are, but no traffic is
+being encrypted. That usually points at mismatched traffic selectors.
+
+<h3>States</h3>
+
+<ul>
+<li><b>ESTABLISHED</b> / <b>INSTALLED</b> &mdash; working.
+<li><b>CONNECTING</b> &mdash; still negotiating. If it stays here, the peer is not
+answering, or authentication is failing.
+<li>Anything else &mdash; check the logs; StrongSwan explains itself there in detail.
+</ul>
+
+<h3>Nothing listed at all</h3>
+
+If the daemon is running and this page is empty, no tunnel has been started. Tunnels set
+to <i>Wait for traffic</i> only come up when something tries to use them; tunnels set to
+<i>Only when started manually</i> need the <b>Bring up</b> link on the tunnel's page.
