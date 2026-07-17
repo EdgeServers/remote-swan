@@ -36,6 +36,19 @@ if ($0 =~ m{^(.*)/[^/]+/[^/]+$} && -r "$1/WebminCore.pm") {
 use WebminCore;
 &init_config();
 
+# init_config() populates %config, %gconfig, %text and $module_name, but NOT %access --
+# despite the name, it has no ACL step. Each module reads its own ACL, conventionally at
+# the top of its library (cf. net/net-lib.pl:7, syslog/syslog-lib.pl:7).
+#
+# Getting this wrong is not cosmetic: every $access{...} test then reads an empty hash, so
+# index.cgi silently drops the tunnel list and save_tunnel.cgi's
+# `$access{'tunnels'} == 2 || &error(...)` refuses every save. The module looks installed
+# and reports its backend correctly, but cannot actually do anything.
+#
+# get_module_acl() falls back to this module's defaultacl file (web-lib-funcs.pl:4861)
+# when a user has no explicit ACL, which is where our default permissions come from.
+%access = &get_module_acl();
+
 # Note the leading './'. Perl 5.26 removed '.' from @INC, so a bare
 # do 'service-lib.pl' fails silently here (the stock ipsec module still uses that form).
 do './service-lib.pl';
