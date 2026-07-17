@@ -14,3 +14,7 @@
 # addresses, internal ranges and personal contact details; they are working input,
 # not part of the module, and must never reach git history or a package.
 sample/
+
+# The deployable package is tracked under dist/
+!dist/
+!dist/*.wbm.gz
