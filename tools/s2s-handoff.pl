@@ -30,8 +30,11 @@ my %form = (
 	name         => 'example-s2s',
 	local_addr   => '192.0.2.1',        # our public peer IP (this StrongSwan gateway)
 	remote_addr  => '198.51.100.1',     # the FortiGate's public peer IP
-	local_nets   => [ '10.10.10.0/24' ],                  # our encryption domain
-	remote_nets  => [ '10.20.20.0/24', '10.20.21.0/24' ], # theirs (one child each)
+	local_nets   => [ '10.10.10.0/24' ],   # our encryption domain
+	# Their subnets, one child SA each. An entry is a bare CIDR, or an [ CIDR, label ] pair
+	# where the label names the child/phase2 SA (handy for UAT vs PROD).
+	remote_nets  => [ [ '10.20.20.0/24', 'example-s2s-uat'  ],
+			  [ '10.20.21.0/24', 'example-s2s-prod' ] ],
 	ike_proposal => 'aes256-sha512-ecp521',   # Phase 1: enc-integrity-dhgroup
 	esp_proposal => 'aes256-sha512',          # Phase 2: enc-integrity (no group => no PFS)
 	ike_life     => '86400s',
@@ -41,6 +44,30 @@ my %form = (
 );
 
 my $OUT = $ARGV[0] || '/tmp/s2s-example';
+
+# Optional external params file (ARGV[1]) overrides %form. Keep real customer addresses in a
+# private file OUTSIDE the repo -- never edit them into this script. The file must end in a
+# key/value list, e.g.:  ( name => 'acme', local_addr => '192.0.2.7', remote_nets => [ ... ] )
+if (my $pf = $ARGV[1]) {
+	my @kv = do $pf;
+	die "cannot load params file $pf: $@" if $@;
+	die "cannot read params file $pf: $!" if (!@kv && $!);
+	%form = (%form, @kv);
+}
+
+# Normalise remote subnets into [cidr, child-label] pairs. Each entry may be a bare CIDR or
+# an [cidr, label] pair; a missing label falls back to <name>-<n> (or <name> for one subnet).
+# The label becomes the child/phase2 SA name, so `swanctl --list-sas` reads meaningfully.
+my @remote;
+{ my $n = 0;
+  for my $e (@{$form{'remote_nets'}}) {
+	$n++;
+	my ($cidr, $label) = ref($e) eq 'ARRAY' ? @$e : ($e, undef);
+	$label = @{$form{'remote_nets'}} > 1 ? "$form{'name'}-$n" : $form{'name'}
+		if (!defined($label) || $label eq '');
+	push @remote, [ $cidr, $label ];
+  }
+}
 
 # --------------------------------------------------------------------------- StrongSwan side
 # Drive the module's real writers, exactly as test/demo-gen.pl does.
@@ -60,14 +87,12 @@ $config{'swanctl_addfile'} = $addfile;
 do './remotswan-lib.pl';   die $@ if $@;
 do './swanctl-backend.pl'; die $@ if $@;
 
-my $i = 0;
 my @children = map {
-	$i++;
-	{ name => @{$form{'remote_nets'}} > 1 ? "$form{'name'}-$i" : $form{'name'},
-	  local_ts => [ @{$form{'local_nets'}} ], remote_ts => [ $_ ], mode => 'tunnel',
+	{ name => $_->[1],
+	  local_ts => [ @{$form{'local_nets'}} ], remote_ts => [ $_->[0] ], mode => 'tunnel',
 	  esp_proposals => [ $form{'esp_proposal'} ], strict => 1,
 	  start_action => 'start', rekey_time => $form{'esp_life'} }
-	} @{$form{'remote_nets'}};
+	} @remote;
 
 my $t = {
 	name => $form{'name'}, backend => 'swanctl', kind => 'site', version => 2,
@@ -98,10 +123,8 @@ sub cidr_fgt {
 my $our_dst = cidr_fgt($form{'local_nets'}->[0]);   # single local domain in this template
 
 my ($p2, $addr, @members) = ('', '');
-$i = 0;
-foreach my $rn (@{$form{'remote_nets'}}) {
-	$i++;
-	my $cn = @{$form{'remote_nets'}} > 1 ? "$form{'name'}-$i" : $form{'name'};
+foreach my $r (@remote) {
+	my ($rn, $cn) = @$r;
 	my $src = cidr_fgt($rn);
 	$p2 .= <<"P2";
     edit "$cn"
@@ -114,8 +137,8 @@ foreach my $rn (@{$form{'remote_nets'}}) {
         set auto-negotiate enable
     next
 P2
-	$addr .= "    edit \"$form{'name'}-local-$i\"\n        set subnet $src\n    next\n";
-	push(@members, "\"$form{'name'}-local-$i\"");
+	$addr .= "    edit \"$cn-net\"\n        set subnet $src\n    next\n";
+	push(@members, "\"$cn-net\"");
 }
 my $ike_life_num = $form{'ike_life'} =~ /(\d+)/ ? $1 : $form{'ike_life'};
 
@@ -201,7 +224,7 @@ remote subnet.
 | | StrongSwan side | FortiGate side |
 |---|---|---|
 | Public peer | $form{'local_addr'} | $form{'remote_addr'} |
-| Local subnets | @{[ join(', ', @{$form{'local_nets'}}) ]} | @{[ join(', ', @{$form{'remote_nets'}}) ]} |
+| Local subnets | @{[ join(', ', @{$form{'local_nets'}}) ]} | @{[ join(', ', map { $_->[0] } @remote) ]} |
 
 ## Files
 - `strongswan-side/conf.d/$form{'name'}.conf` -- copy to `/etc/swanctl/conf.d/`, `chmod 600`,
