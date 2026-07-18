@@ -1,5 +1,5 @@
 tunnels=2
-secrets=0
+secrets=2
 certs=1
 pools=1
 apply=1
