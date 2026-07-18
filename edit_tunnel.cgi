@@ -155,6 +155,36 @@ foreach my $side ('local', 'remote') {
 	print &ui_table_end();
 	}
 
+# Pre-shared key. The key is a secret, stored separately (its own ACL), but choosing PSK
+# auth with nowhere to type the key is a dead end -- so it can be entered here.
+#
+# Shown only when PSK is actually in use, and only WRITABLE with the secrets right: this
+# does not relax the secrets ACL. Without it, the field becomes a signpost so the option
+# never silently vanishes (which is exactly what confused people before).
+my $uses_psk = grep { ($_->{'auth'} || '') eq 'psk' }
+		    (@{$t->{'local'}->{'auths'} || []}, @{$t->{'remote'}->{'auths'} || []});
+$uses_psk ||= $new;   # a fresh tunnel defaults both sides to PSK
+if ($uses_psk) {
+	print &ui_table_start($text{'edit_hpsk'}, undef, 2);
+	if ($access{'secrets'} == 2) {
+		my $have = !$new && &find_tunnel_psk([ &tunnel_identities($t) ]);
+		print &ui_table_row(&hl('edit_psk'),
+			&ui_password("psk", undef, 40, 0, 200, "autocomplete=off").
+			"<br>".&ui_checkbox("psk_gen", 1, $text{'edit_pskgen'}, 0).
+			"<br><i>".($have ? $text{'edit_pskhave'} : $text{'edit_psknone'})."</i>");
+		}
+	else {
+		# View-only or no secrets access: explain where the key lives instead of
+		# leaving the field mysteriously absent.
+		my $where = $access{'secrets'}
+			? &ui_link("list_secrets.cgi", $text{'index_secrets'})
+			: "<b>".&html_escape($text{'index_secrets'})."</b>";
+		print &ui_table_row($text{'edit_psk'},
+			"<i>".&text('edit_pskacl', $where)."</i>");
+		}
+	print &ui_table_end();
+	}
+
 # Phase 1 algorithms -- the IKE SA. On a form this is Phase 1 Encryption / Hashing / DH
 # Group (one proposal string) and Phase 1 Lifetime.
 print &ui_table_start($text{'edit_hphase1alg'}, undef, 2);

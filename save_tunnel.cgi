@@ -218,6 +218,15 @@ else {
 	}
 &unlock_file($file);
 
+# Inline pre-shared key. Only when the account actually holds the secrets right -- the
+# field is gated the same way in the editor, but re-check here so a forged POST cannot
+# write key material without it. secrets < 2 => the field is ignored entirely.
+# A checked "generate" box wins over any typed value; a blank field leaves the key alone.
+if ($access{'secrets'} == 2) {
+	my $psk = $in{'psk_gen'} ? &generate_psk() : $in{'psk'};
+	&set_tunnel_psk($t, $psk) if (defined($psk) && $psk ne '');
+	}
+
 &webmin_log($new ? "create" : "modify", "tunnel", $t->{'name'}, \%in);
 &maybe_apply();
 &redirect("");

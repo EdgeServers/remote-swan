@@ -468,6 +468,81 @@ $b64 =~ s/\s//g;
 return $b64;
 }
 
+# ---------------------------------------------------------------------------
+# A tunnel's pre-shared key
+#
+# The PSK is a secret, stored separately from the tunnel (its own ACL, masked, 0600). But
+# picking "pre-shared key" as the auth method with no way to enter the key is a dead end,
+# so the tunnel editor offers an inline field. These helpers back that field. The ACL
+# boundary is NOT relaxed here: every caller that writes must first check
+# $access{'secrets'} == 2 -- these functions do the plumbing, not the authorization.
+# ---------------------------------------------------------------------------
+
+# tunnel_identities(&tunnel)
+# The IKE identities a PSK secret for this tunnel must match: the local and remote
+# identity each peer presents. An explicit id is used if set, otherwise the endpoint
+# address (charon derives the identity from the address when no id is given). %any and
+# %defaultroute are not usable identities and are dropped.
+sub tunnel_identities
+{
+my ($t) = @_;
+my @ids;
+foreach my $side ('local', 'remote') {
+	my $s = $t->{$side};
+	my $id = $s->{'auths'}->[0]->{'id'};
+	$id = $s->{'addrs'} if (!defined($id) || $id eq '');
+	next if (!defined($id) || $id eq '' || $id =~ /^%(any|defaultroute)$/i);
+	push(@ids, $id);
+	}
+return @ids;
+}
+
+# find_tunnel_psk(&ids)
+# The existing PSK secret whose identity set EXACTLY equals this tunnel's, or undef.
+# Exact match in both directions so an unrelated key (different or partial ids) is never
+# treated as this tunnel's and never clobbered.
+sub find_tunnel_psk
+{
+my ($ids) = @_;
+my %want = map { $_ => 1 } @$ids;
+my $n = scalar(@$ids);
+return undef if (!$n);
+foreach my $s (&list_secrets_all()) {
+	next if ($s->{'type'} ne 'psk');
+	my @have = @{$s->{'ids'} || []};
+	next if (scalar(@have) != $n);
+	my $match = 1;
+	foreach my $h (@have) { $match = 0, last if (!$want{$h}); }
+	return $s if ($match);
+	}
+return undef;
+}
+
+# set_tunnel_psk(&tunnel, plaintext)
+# Create or update the PSK secret for this tunnel. Updates an existing match in place
+# (no duplicate); otherwise creates one with the tunnel's identities.
+#
+# THE CALLER MUST HAVE ALREADY CHECKED $access{'secrets'} == 2. This writes key material.
+sub set_tunnel_psk
+{
+my ($t, $plain) = @_;
+$plain =~ s/^\s+|\s+$//g;
+return 0 if ($plain eq '');
+my @ids = &tunnel_identities($t);
+@ids || &error($text{'psk_enoid'});
+# ipsec.secrets and swanctl values are whitespace-delimited; quote if needed.
+my $val = $plain =~ /\s/ && $plain !~ /^"/ ? '"'.$plain.'"' : $plain;
+my $existing = &find_tunnel_psk(\@ids);
+if ($existing) {
+	$existing->{'secret'} = $val;
+	&save_secret($existing);
+	}
+else {
+	&create_secret({ 'type' => 'psk', 'ids' => \@ids, 'secret' => $val });
+	}
+return 1;
+}
+
 # mask_secret(value)
 # What a secret looks like when the viewer is not allowed to see it.
 #
