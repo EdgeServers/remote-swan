@@ -2,6 +2,7 @@
 .gitignore
 .claude
 test
+tools
 EXCLUDE
 NOTES.md
 sample

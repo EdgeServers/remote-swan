@@ -304,6 +304,25 @@ sudo RSWAN_CHILDREN=4 bash test/netns-tunnel.sh         # four traffic-selector 
 
 ---
 
+## Generating a handoff bundle
+
+For a site-to-site PSK tunnel whose peer is a **FortiGate**, `tools/s2s-handoff.pl` turns a
+VPN request form into a two-sided handoff: the StrongSwan `conf.d` file (through the module's
+own writers, so it matches the UI byte-for-byte) plus the mirror-image FortiOS CLI, with a
+README. Edit the `%form` block and run it:
+
+```
+cd /usr/share/webmin/remotswan        # or your checkout
+perl tools/s2s-handoff.pl /tmp/mytunnel
+```
+
+The defaults use RFC 5737 documentation addresses, so an unmodified run produces a safe,
+shareable example. The pre-shared key is never written — both sides carry a placeholder, so
+the key travels separately from the topology. Keep filled-in bundles (real addresses) out of
+the repo.
+
+---
+
 ## Known limitations
 
 - The editor manages **two** authentication rounds per side (matching ipsec.conf's
@@ -328,4 +347,5 @@ cert-lib.pl                                        — certificate discovery/int
 *.cgi                                              — the pages
 lang/en  help/*.html  images/                      — text, help, icons
 test/                                              — the test suite (not shipped)
+tools/                                             — developer helpers (not shipped)
 ```
