@@ -1,3 +1,11 @@
+---- Changes since 1.2 ----
+Fixed a 500 error on the tunnel editor: tunnel-form.pl, new in 1.2, was missing the
+trailing "1;" that Perl's require demands, so every attempt to open a tunnel died with
+"did not return a true value". Added test/form-render.pl, which renders the form in every
+mode -- new and existing, swanctl and stroke, plain and mid-round-trip -- so this class of
+error cannot ship again: `perl -c` does not execute a runtime require and never could have
+caught it.
+
 ---- Changes since 1.1 ----
 Fixed the "add another traffic selector pair" button, which in 1.1 saved the tunnel instead
 of adding a pair. It relied on an HTML formaction= to route itself back to the editor, and

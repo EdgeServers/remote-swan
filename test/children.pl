@@ -196,6 +196,15 @@ C
     # Both entry points must draw the same form, or they drift.
     &ok($ed =~ /require '\.\/tunnel-form\.pl'/ && $sv =~ /require '\.\/tunnel-form\.pl'/,
         "editor and save page share one renderer");
+
+    # Actually REQUIRE it, the way the CGIs do. `perl -c` does not execute a runtime
+    # require, so a library missing its trailing "1;" compiles clean and then dies with
+    # "did not return a true value" on the first real page load. That shipped once.
+    my $ok = eval { require './tunnel-form.pl'; 1 };
+    &ok($ok, "tunnel-form.pl can actually be require'd".($ok ? "" : " -- $@"));
+    &ok(defined(&show_tunnel_form), "...and defines show_tunnel_form()");
+    &ok(defined(&fv) && defined(&fv_opt) && defined(&hl),
+        "...and the field helpers it depends on");
 }
 
 print "\n== $pass passed, $fail failed ==\n";

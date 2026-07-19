@@ -495,3 +495,5 @@ my $u = &urlize($t->{'name'});
 return $st eq 'up' ? "<a href='down.cgi?name=$u'>".$text{'edit_down'}."</a>"
 		   : "<a href='up.cgi?name=$u'>".$text{'edit_up'}."</a>";
 }
+
+1;
