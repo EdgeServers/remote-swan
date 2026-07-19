@@ -18,6 +18,12 @@ require './remotswan-lib.pl';
 $access{'tunnels'} || &error($text{'edit_ecannot'});
 my $backend = &detect_backend() || &error($text{'edit_ebackend'});
 
+# "Add another traffic selector pair" posts the whole form back HERE rather than to
+# save_tunnel.cgi, and this page redraws it with one more empty block. In that mode every
+# field is redrawn from the POST instead of from disk, so nothing typed on any tab is lost.
+# See fv()/fv_opt() at the foot of this file.
+my $repost = ($in{'addkid'} && $access{'tunnels'} >= 2) ? 1 : 0;
+
 my ($t, $new);
 if ($in{'new'}) {
 	$new = 1;
@@ -38,7 +44,10 @@ if ($in{'new'}) {
 	       'inherited' => { }, 'unknown' => { } };
 	}
 else {
-	$t = &get_tunnel($in{'name'}) || &error($text{'edit_egone'});
+	# On a repost the name comes from the 'old' hidden field, not from the name box:
+	# that box is disabled for an existing tunnel and disabled inputs do not POST.
+	my $tname = $repost ? $in{'old'} : $in{'name'};
+	$t = &get_tunnel($tname) || &error($text{'edit_egone'});
 	$t->{'kind'} eq 'default' && &error($text{'edit_edefault'});
 	}
 my $c = $t->{'children'}->[0] || { };
@@ -56,11 +65,21 @@ print &ui_form_start("save_tunnel.cgi", "post");
 print &ui_hidden("old", $t->{'name'});
 print &ui_hidden("new", $new);
 
+# The first submit control in document order is what Enter in a textbox activates, and the
+# "add another pair" button below would otherwise claim it -- turning Enter into "add a
+# block" instead of "save". Plant an unnamed submit here to win that race: being unnamed,
+# its POST is byte-identical to clicking Save.
+print "<input type='submit' tabindex='-1' value=\"".
+      &quote_escape($new ? $text{'create'} : $text{'save'})."\" ".
+      "style='position:absolute;left:-9999px;width:1px;height:1px'>\n" if (!$ro);
+
 my @tabs = ( [ 'general',  $text{'edit_tgeneral'} ],
 	     [ 'phase1',   $text{'edit_tphase1'} ],
 	     [ 'phase2',   $text{'edit_tphase2'} ],
 	     [ 'advanced', $text{'edit_tadvanced'} ] );
-print &ui_tabs_start(\@tabs, "tabs", "general", 1);
+# A repost came from the "add another pair" button, so land back on the tab holding the
+# block that was just added rather than sending the user back to General.
+print &ui_tabs_start(\@tabs, "tabs", $repost ? "phase2" : "general", 1);
 
 # ---------------------------------------------------------------------------
 print &ui_tabs_start_tab("tabs", "general");
@@ -68,23 +87,23 @@ print &ui_tabs_start_tab("tabs", "general");
 print &ui_table_start($text{'edit_hgeneral'}, undef, 2);
 
 print &ui_table_row(&hl('edit_name'),
-	&ui_textbox("name", $t->{'name'}, 30, $ro || !$new).
+	&ui_textbox("name", $new ? &fv('name', $t->{'name'}) : $t->{'name'}, 30, $ro || !$new).
 	($new ? "" : " <i>".$text{'edit_namefixed'}."</i>"));
 
 # Road-warrior vs site-to-site. This drives which fields on the Phase 1 tab apply.
 print &ui_table_row(&hl('edit_kind'),
-	&ui_radio("kind", $t->{'kind'},
+	&ui_radio("kind", &fv('kind', $t->{'kind'}),
 		  [ [ 'site', $text{'kind_site'}." - ".$text{'edit_kindsite'} ],
 		    [ 'roadwarrior', $text{'kind_roadwarrior'}." - ".
 				     $text{'edit_kindrw'} ] ], 0, $ro));
 
 print &ui_table_row(&hl('edit_version'),
-	&ui_select("version", $t->{'version'},
+	&ui_select("version", &fv('version', $t->{'version'}),
 		   [ [ 0, $text{'edit_verany'} ], [ 2, "IKEv2" ], [ 1, "IKEv1" ] ],
 		   1, 0, 0, $ro).&inherited_note($t, 'keyexchange'));
 
 print &ui_table_row(&hl('edit_dpddelay'),
-	&ui_opt_textbox("dpd_delay", $t->{'dpd_delay'}, 10, $text{'edit_dpddef'},
+	&ui_opt_textbox("dpd_delay", &fv_opt('dpd_delay', $t->{'dpd_delay'}), 10, $text{'edit_dpddef'},
 			undef, $ro).
 	" ".$text{'edit_timehint'}.&inherited_note($t, 'dpddelay'));
 
@@ -112,11 +131,12 @@ foreach my $side ('local', 'remote') {
 	print &ui_table_start($text{'edit_h'.$side}, undef, 2);
 
 	print &ui_table_row(&hl('edit_addr'),
-		&ui_textbox($side."_addrs", $s->{'addrs'}, 40, $ro).
+		&ui_textbox($side."_addrs", &fv($side."_addrs", $s->{'addrs'}), 40, $ro).
 		" ".$text{'edit_addrhint'}.&inherited_note($t, $p));
 
 	print &ui_table_row(&hl('edit_id'),
-		&ui_opt_textbox($side."_id", $a0->{'id'}, 40, $text{'edit_idauto'},
+		&ui_opt_textbox($side."_id", &fv_opt($side."_id", $a0->{'id'}),
+				40, $text{'edit_idauto'},
 				undef, $ro).
 		" ".$text{'edit_idhint'}.&inherited_note($t, $p.'id'));
 
@@ -124,30 +144,35 @@ foreach my $side ('local', 'remote') {
 
 	# Auth round 1
 	print &ui_table_row(&hl('edit_auth1'),
-		&ui_select($side."_auth", $a0->{'auth'}, [ &auth_options() ], 1, 0, 1, $ro).
+		&ui_select($side."_auth", &fv($side."_auth", $a0->{'auth'}),
+			   [ &auth_options() ], 1, 0, 1, $ro).
 		&inherited_note($t, $p.'auth'));
 	print &ui_table_row(&hl('edit_cert'),
-		&ui_textbox($side."_cert", join(", ", @{$a0->{'certs'} || []}), 40, $ro).
+		&ui_textbox($side."_cert",
+			    &fv($side."_cert", join(", ", @{$a0->{'certs'} || []})), 40, $ro).
 		" ".$text{'edit_certhint'});
 	print &ui_table_row(&hl('edit_ca'),
-		&ui_textbox($side."_ca", join(", ", @{$a0->{'cacerts'} || []}), 40, $ro));
+		&ui_textbox($side."_ca",
+			    &fv($side."_ca", join(", ", @{$a0->{'cacerts'} || []})), 40, $ro));
 
 	# Auth round 2. swanctl allows N rounds; ipsec.conf allows exactly 2 per side
 	# (leftauth/leftauth2), so the editor offers 2 and the stroke writer refuses more.
 	print &ui_table_row(&hl('edit_auth2'),
-		&ui_select($side."_auth2", $a1 ? $a1->{'auth'} : '',
+		&ui_select($side."_auth2", &fv($side."_auth2", $a1 ? $a1->{'auth'} : ''),
 			   [ &auth_options() ], 1, 0, 1, $ro).
 		" ".$text{'edit_auth2hint'}.&inherited_note($t, $p.'auth2'));
 
 	if ($side eq 'remote') {
 		# Road-warrior only: the address pool clients are assigned from.
 		print &ui_table_row(&hl('edit_pools'),
-			&ui_textbox("pools", join(", ", @{$t->{'pools'} || []}), 40, $ro).
+			&ui_textbox("pools", &fv("pools", join(", ", @{$t->{'pools'} || []})),
+				    40, $ro).
 			" ".$text{'edit_poolshint'});
 		}
 	else {
 		print &ui_table_row(&hl('edit_sourceip'),
-			&ui_opt_textbox("local_sourceip", $s->{'sourceip'}, 30,
+			&ui_opt_textbox("local_sourceip",
+					&fv_opt("local_sourceip", $s->{'sourceip'}), 30,
 					$text{'edit_none'}, undef, $ro).
 			" ".$text{'edit_sourceiphint'});
 		}
@@ -161,16 +186,35 @@ foreach my $side ('local', 'remote') {
 # Shown only when PSK is actually in use, and only WRITABLE with the secrets right: this
 # does not relax the secrets ACL. Without it, the field becomes a signpost so the option
 # never silently vanishes (which is exactly what confused people before).
-my $uses_psk = grep { ($_->{'auth'} || '') eq 'psk' }
-		    (@{$t->{'local'}->{'auths'} || []}, @{$t->{'remote'}->{'auths'} || []});
-$uses_psk ||= $new;   # a fresh tunnel defaults both sides to PSK
+#
+# On a repost this follows the FORM, not the disk: someone who switches an auth method to
+# PSK and then adds a traffic selector pair would otherwise find the key field they are
+# about to need has silently vanished.
+my $uses_psk;
+if ($repost) {
+	$uses_psk = grep { ($_ || '') eq 'psk' }
+			 map { $in{$_} } qw(local_auth local_auth2
+					    remote_auth remote_auth2);
+	}
+else {
+	$uses_psk = grep { ($_->{'auth'} || '') eq 'psk' }
+			 (@{$t->{'local'}->{'auths'} || []},
+			  @{$t->{'remote'}->{'auths'} || []});
+	$uses_psk ||= $new;   # a fresh tunnel defaults both sides to PSK
+	}
 if ($uses_psk) {
 	print &ui_table_start($text{'edit_hpsk'}, undef, 2);
 	if ($access{'secrets'} == 2) {
 		my $have = !$new && &find_tunnel_psk([ &tunnel_identities($t) ]);
+		# A typed key is carried back across an "add pair" round-trip. That echoes it
+		# into the response HTML, which the POST already carried over the same
+		# connection -- and losing it silently is the worse failure, since the save
+		# path ignores an empty psk and would quietly leave the old key in place.
 		print &ui_table_row(&hl('edit_psk'),
-			&ui_password("psk", undef, 40, 0, 200, "autocomplete=off").
-			"<br>".&ui_checkbox("psk_gen", 1, $text{'edit_pskgen'}, 0).
+			&ui_password("psk", $repost ? $in{'psk'} : undef, 40, 0, 200,
+				     "autocomplete=off").
+			"<br>".&ui_checkbox("psk_gen", 1, $text{'edit_pskgen'},
+					    $repost && $in{'psk_gen'} ? 1 : 0).
 			"<br><i>".($have ? $text{'edit_pskhave'} : $text{'edit_psknone'})."</i>");
 		}
 	else {
@@ -190,10 +234,12 @@ if ($uses_psk) {
 print &ui_table_start($text{'edit_hphase1alg'}, undef, 2);
 
 print &ui_table_row(&hl('edit_ike'),
-	&ui_textbox("proposals", join(", ", @{$t->{'proposals'} || []}), 50, $ro).
+	&ui_textbox("proposals", &fv("proposals", join(", ", @{$t->{'proposals'} || []})),
+		    50, $ro).
 	" ".$text{'edit_propshint'}.&inherited_note($t, 'ike'));
 print &ui_table_row(&hl('edit_ikestrict'),
-	&ui_yesno_radio("ike_strict", $t->{'ike_strict'} ? 1 : 0, 1, 0, $ro).
+	&ui_yesno_radio("ike_strict", &fv("ike_strict", $t->{'ike_strict'} ? 1 : 0),
+			1, 0, $ro).
 	" ".$text{'edit_stricthint'});
 
 # The model holds swanctl semantics: rekey_time is the SOFT rekey point, life_time the
@@ -201,11 +247,13 @@ print &ui_table_row(&hl('edit_ikestrict'),
 # A form's single "Lifetime" is the rekey point; the tooltips say to leave delete-after
 # on Default, because setting both silently changes rekey behaviour.
 print &ui_table_row(&hl('edit_ikerekey'),
-	&ui_opt_textbox("rekey_time", $t->{'rekey_time'}, 10, $text{'edit_deflt'},
+	&ui_opt_textbox("rekey_time", &fv_opt("rekey_time", $t->{'rekey_time'}),
+			10, $text{'edit_deflt'},
 			undef, $ro)." ".$text{'edit_timehint'}.
 	&inherited_note($t, 'ikelifetime'));
 print &ui_table_row(&hl('edit_ikelife'),
-	&ui_opt_textbox("life_time", $t->{'life_time'}, 10, $text{'edit_deflt'},
+	&ui_opt_textbox("life_time", &fv_opt("life_time", $t->{'life_time'}),
+			10, $text{'edit_deflt'},
 			undef, $ro)." ".$text{'edit_timehint'});
 print &ui_table_end();
 print &ui_tabs_end_tab("tabs", "phase1");
@@ -219,9 +267,12 @@ print &ui_tabs_end_tab("tabs", "phase1");
 # pair (FortiGate does) requires exactly that -- so a child is edited here, as the single
 # unit it actually is.
 #
-# No JavaScript: existing children render as filled blocks and one empty block is always
-# appended for adding another. save_tunnel.cgi keeps any block with traffic selectors in
-# it. That is the long-standing Webmin idiom and it degrades honestly.
+# No JavaScript: existing children render as filled blocks, and "add another pair" is a
+# submit button that posts the form back to this page, which redraws it from the POST with
+# one more empty block. Click it as many times as there are pairs to add. save_tunnel.cgi
+# keeps any block with traffic selectors in it and ignores the ones left blank, so
+# overshooting costs nothing. That is the long-standing Webmin idiom and it degrades
+# honestly -- at the price of a page load per pair.
 # ---------------------------------------------------------------------------
 print &ui_tabs_start_tab("tabs", "phase2");
 
@@ -235,84 +286,120 @@ if (!$multi) {
 	print &ui_alert_box($text{'edit_netsstroke'}, 'info');
 	}
 
-my $nblocks = $multi ? scalar(@kids) + 1 : 1;
+# How many blocks exist on disk, as opposed to how many are being rendered. Everything
+# that only makes sense for a saved child -- the inherited-from-%default notes, the delete
+# checkbox -- keys off this rather than off the render count.
+my $nondisk = scalar(@{$t->{'children'} || []});
+
+# Each click of the button adds one. The clamp is not a UX limit anyone will reach; nkids
+# is attacker-controlled input driving a render loop, and unbounded here means unbounded
+# work per request.
+my $nblocks = $repost ? int($in{'nkids'}) + 1
+		      : ($multi ? scalar(@kids) : 1);
+$nblocks = 1 if ($nblocks < 1 || !$multi);
+$nblocks = $max_children if ($nblocks > $max_children);
 print &ui_hidden("nkids", $nblocks);
 
 for (my $i = 0; $i < $nblocks; $i++) {
-	my $k = $kids[$i] || { 'mode' => 'tunnel', 'strict' => 1, 'start_action' => 'none' };
-	my $isnew = $i >= scalar(@kids);
-	my $hdr = $isnew ? $text{'edit_netsadd'}
-			 : &text('edit_netsn', $i + 1,
-				 $k->{'name'} ? "<tt>".&html_escape($k->{'name'})."</tt>" : "");
-	print &ui_table_start($hdr, undef, 2);
+	# A block the user explicitly asked for defaults to start_action 'start': they added
+	# it in order to carry traffic, and 'none' would mean it never comes up. These
+	# defaults are also what fv() falls back to for a block that posted no values.
+	my $k = $kids[$i] || { 'mode' => 'tunnel', 'strict' => 1, 'start_action' => 'start' };
+	my $ondisk = $i < $nondisk;
+	print &ui_table_start(&text('edit_netsn', $i + 1,
+				    $ondisk && $kids[$i]->{'name'}
+				      ? "<tt>".&html_escape($kids[$i]->{'name'})."</tt>" : ""),
+			      undef, 2);
 
 	print &ui_table_row(&hl('edit_ts_local'),
-		&ui_textbox("ts_${i}_local", join(", ", @{$k->{'local_ts'} || []}), 50, $ro).
+		&ui_textbox("ts_${i}_local",
+			    &fv("ts_${i}_local", join(", ", @{$k->{'local_ts'} || []})),
+			    50, $ro).
 		" ".$text{'edit_tshint'}.
-		($isnew ? "" : &inherited_note($t, 'leftsubnet')));
+		($ondisk ? &inherited_note($t, 'leftsubnet') : ""));
 	print &ui_table_row(&hl('edit_ts_remote'),
-		&ui_textbox("ts_${i}_remote", join(", ", @{$k->{'remote_ts'} || []}), 50, $ro).
+		&ui_textbox("ts_${i}_remote",
+			    &fv("ts_${i}_remote", join(", ", @{$k->{'remote_ts'} || []})),
+			    50, $ro).
 		" ".$text{'edit_tshint'}.
-		($isnew ? "" : &inherited_note($t, 'rightsubnet')));
+		($ondisk ? &inherited_note($t, 'rightsubnet') : ""));
 
 	print &ui_table_row(&hl('edit_esp'),
-		&ui_textbox("ts_${i}_esp", join(", ", @{$k->{'esp_proposals'} || []}), 50, $ro).
+		&ui_textbox("ts_${i}_esp",
+			    &fv("ts_${i}_esp", join(", ", @{$k->{'esp_proposals'} || []})),
+			    50, $ro).
 		" ".$text{'edit_propshint'}.
-		($isnew ? "" : &inherited_note($t, 'esp')));
+		($ondisk ? &inherited_note($t, 'esp') : ""));
 	print &ui_table_row(&hl('edit_espstrict'),
-		&ui_yesno_radio("ts_${i}_strict", $k->{'strict'} ? 1 : 0, 1, 0, $ro).
+		&ui_yesno_radio("ts_${i}_strict", &fv("ts_${i}_strict", $k->{'strict'} ? 1 : 0),
+				1, 0, $ro).
 		" ".$text{'edit_stricthint'});
 
 	print &ui_table_row(&hl('edit_start'),
-		&ui_select("ts_${i}_start", $k->{'start_action'},
+		&ui_select("ts_${i}_start", &fv("ts_${i}_start", $k->{'start_action'}),
 			   [ [ 'start', $text{'edit_startstart'} ],
 			     [ 'trap',  $text{'edit_starttrap'} ],
 			     [ 'none',  $text{'edit_startnone'} ] ], 1, 0, 0, $ro).
-		($isnew ? "" : &inherited_note($t, 'auto')));
+		($ondisk ? &inherited_note($t, 'auto') : ""));
 
 	print &ui_table_row(&hl('edit_dpdaction'),
-		&ui_select("ts_${i}_dpd", $k->{'dpd_action'},
+		&ui_select("ts_${i}_dpd", &fv("ts_${i}_dpd", $k->{'dpd_action'}),
 			   [ [ '', $text{'edit_dpdnone'} ], [ 'clear', 'clear' ],
 			     [ 'hold', 'hold' ], [ 'restart', 'restart' ],
 			     [ 'trap', 'trap' ] ], 1, 0, 1, $ro).
-		($isnew ? "" : &inherited_note($t, 'dpdaction')));
+		($ondisk ? &inherited_note($t, 'dpdaction') : ""));
 
 	print &ui_table_row(&hl('edit_mode'),
-		&ui_select("ts_${i}_mode", $k->{'mode'} || 'tunnel',
+		&ui_select("ts_${i}_mode", &fv("ts_${i}_mode", $k->{'mode'} || 'tunnel'),
 			   [ [ 'tunnel', $text{'edit_modetunnel'} ],
 			     [ 'transport', $text{'edit_modetransport'} ],
 			     [ 'pass', $text{'edit_modepass'} ],
 			     [ 'drop', $text{'edit_modedrop'} ] ], 1, 0, 0, $ro).
-		($isnew ? "" : &inherited_note($t, 'type')));
+		($ondisk ? &inherited_note($t, 'type') : ""));
 
 	print &ui_table_row(&hl('edit_childrekey'),
 		&ui_opt_textbox("ts_${i}_rekey",
-				$i == 0 ? ($k->{'rekey_time'} || $t->{'child_rekey_time'})
-					: $k->{'rekey_time'},
+				&fv_opt("ts_${i}_rekey",
+					$i == 0 ? ($k->{'rekey_time'} || $t->{'child_rekey_time'})
+						: $k->{'rekey_time'}),
 				10, $text{'edit_deflt'}, undef, $ro)." ".$text{'edit_timehint'}.
-		($isnew ? "" : &inherited_note($t, 'keylife')));
+		($ondisk ? &inherited_note($t, 'keylife') : ""));
 	print &ui_table_row(&hl('edit_childlife'),
 		&ui_opt_textbox("ts_${i}_life",
-				$i == 0 ? ($k->{'life_time'} || $t->{'child_life_time'})
-					: $k->{'life_time'},
+				&fv_opt("ts_${i}_life",
+					$i == 0 ? ($k->{'life_time'} || $t->{'child_life_time'})
+						: $k->{'life_time'}),
 				10, $text{'edit_deflt'}, undef, $ro)." ".$text{'edit_timehint'});
 
 	# The name is what swanctl calls the child SA, and what `swanctl --initiate --child`
 	# takes. Only worth showing once there is more than one to tell apart.
-	if ($multi && (!$isnew || scalar(@kids) > 1)) {
+	if ($multi && ($ondisk || $nblocks > 1)) {
 		print &ui_table_row(&hl('edit_netsname'),
-			&ui_opt_textbox("ts_${i}_name", $k->{'name'}, 30,
+			&ui_opt_textbox("ts_${i}_name", &fv_opt("ts_${i}_name", $k->{'name'}), 30,
 					$text{'edit_netsnameauto'}, undef, $ro).
 			" ".$text{'edit_netsnamehint'});
 		}
 
-	# Deleting is emptying the selectors, but that is not discoverable, so say it.
-	if (!$isnew && $multi && scalar(@kids) > 1 && !$ro) {
+	# Deleting is emptying the selectors, but that is not discoverable, so say it. Only
+	# for blocks that exist on disk: an added-but-unsaved one is discarded by leaving it
+	# blank, and a second mechanism for that would just be noise.
+	if ($ondisk && $multi && $nondisk > 1 && !$ro) {
 		print &ui_table_row($text{'edit_netsdel'},
-			&ui_checkbox("ts_${i}_del", 1, $text{'edit_netsdelyes'}, 0));
+			&ui_checkbox("ts_${i}_del", 1, $text{'edit_netsdelyes'},
+				     $repost && $in{"ts_${i}_del"} ? 1 : 0));
 		}
 
 	print &ui_table_end();
+	}
+
+# The button. Raw HTML, not &ui_submit: authentic-theme's theme_ui_submit (authentic.pl:934)
+# renders the visible control as type=button and hangs the caller's tags on THAT, forwarding
+# only form= to the real hidden submit -- so formaction would be silently dropped and this
+# would post to save_tunnel.cgi and save the tunnel instead of adding a block.
+if ($multi && !$ro && $nblocks < $max_children) {
+	print "<input type='submit' class='ui_submit btn btn-default' name='addkid' ",
+	      "formaction='edit_tunnel.cgi' value=\"",
+	      &quote_escape($text{'edit_netsadd'}), "\">\n";
 	}
 print &ui_tabs_end_tab("tabs", "phase2");
 
@@ -322,12 +409,12 @@ print &ui_tabs_start_tab("tabs", "advanced");
 print &ui_table_start($text{'edit_hadvanced'}, undef, 2);
 
 print &ui_table_row(&hl('edit_mobike'),
-	&ui_select("mobike", defined($t->{'mobike'}) ? $t->{'mobike'} : '',
+	&ui_select("mobike", &fv("mobike", defined($t->{'mobike'}) ? $t->{'mobike'} : ''),
 		   [ [ '', $text{'edit_deflt'} ], [ 1, $text{'yes'} ],
 		     [ 0, $text{'no'} ] ], 1, 0, 0, $ro).&inherited_note($t, 'mobike'));
 
 print &ui_table_row(&hl('edit_encap'),
-	&ui_select("encap", defined($t->{'encap'}) ? $t->{'encap'} : '',
+	&ui_select("encap", &fv("encap", defined($t->{'encap'}) ? $t->{'encap'} : ''),
 		   [ [ '', $text{'edit_deflt'} ], [ 1, $text{'yes'} ],
 		     [ 0, $text{'no'} ] ], 1, 0, 0, $ro).&inherited_note($t, 'forceencaps'));
 
@@ -382,6 +469,34 @@ print "<p>",&ui_link("export.cgi?name=".&urlize($t->{'name'})."&show=1",
 # A row label with its per-field ? tooltip appended. The tooltip text lives in
 # <key>_help. This is where the form vocabulary now lives -- the field label is the
 # module's term, the tooltip names the form row it maps to.
+# fv(name, saved)
+# The value to render into a field: what the form posted back if this is a repost, and
+# what the tunnel holds otherwise.
+#
+# Falling back on ABSENT rather than merely on !$repost is the whole trick. A block the
+# user just added by clicking the button posted no values at all, so $in{...} for its
+# fields is undef -- and undef through ui_yesno_radio() renders with NEITHER radio
+# selected, which posts nothing and would silently flip "strict" from yes to no. Falling
+# back to the caller's saved value means the synthetic per-block default hash supplies the
+# new block's values, and no call site needs to special-case it.
+#
+# Checkboxes must NOT use this: for them absent legitimately means unchecked.
+sub fv
+{
+my ($name, $saved) = @_;
+return (!$repost || !defined($in{$name})) ? $saved : $in{$name};
+}
+
+# fv_opt(name, saved)
+# fv() for a ui_opt_textbox pair, where the companion <name>_def checkbox -- not the
+# textbox -- says whether the value is in force. undef means "use the default".
+sub fv_opt
+{
+my ($name, $saved) = @_;
+return (!$repost || !defined($in{$name."_def"})) ? $saved
+       : ($in{$name."_def"} ? undef : $in{$name});
+}
+
 sub hl
 {
 my ($key) = @_;

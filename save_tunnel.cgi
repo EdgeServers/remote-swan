@@ -17,6 +17,11 @@ $access{'tunnels'} == 2 || &error($text{'edit_ecannot'});
 # this. Editing config in that state cannot produce a predictable result.
 &check_writable();
 
+# "Add another traffic selector pair" carries formaction=edit_tunnel.cgi, so it must never
+# reach this script. If it does, a theme has rewritten the form -- and silently saving a
+# tunnel the user was still editing is the wrong way to find that out.
+$in{'addkid'} && &error($text{'save_eaddkid'});
+
 my $backend = &detect_backend() || &error($text{'edit_ebackend'});
 
 # ---------------------------------------------------------------------------
@@ -65,12 +70,14 @@ $t->{'version'} = $in{'version'};
 # ---------------------------------------------------------------------------
 # Children (traffic-selector pairs)
 #
-# The editor renders one block per child plus a blank one for adding. A block counts as a
-# child if it has any traffic selector in it; the blank one is simply ignored when left
-# alone. Existing order is preserved, because swanctl child order is visible to the peer.
+# The editor renders one block per child, plus one more for each click of "add another
+# pair". A block counts as a child if it has any traffic selector in it; blocks left blank
+# are simply ignored, so overshooting on the button costs nothing. Existing order is
+# preserved, because swanctl child order is visible to the peer.
 # ---------------------------------------------------------------------------
 my @children;
 my $nkids = int($in{'nkids'}) || 1;
+$nkids = $max_children if ($nkids > $max_children);
 for (my $i = 0; $i < $nkids; $i++) {
 	next if ($in{"ts_${i}_del"});
 	my @lts = &split_list($in{"ts_${i}_local"});

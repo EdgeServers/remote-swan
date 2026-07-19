@@ -1,4 +1,13 @@
 ---- Changes since 1.0 ----
+Traffic selector pairs are now added on demand: the tunnel editor offers an "add another
+traffic selector pair" button instead of always rendering one spare block, so a tunnel that
+needs several Phase 2 pairs no longer takes one save per pair. The form is redrawn from the
+submitted values, so nothing typed on any tab is lost when a pair is added.
+The syslog module is now optional. Webmin refused to install remotSwan on hosts without it
+(journald-only systems ship logviewer or syslog-ng instead); the live log tail falls back to
+reading the plain log file when syslog is absent.
+
+---- Version 1.0 ----
 Initial release.
 Manages StrongSwan site-to-site and road-warrior tunnels via either the modern
 swanctl/vici stack or the legacy ipsec.conf/stroke stack, chosen automatically.

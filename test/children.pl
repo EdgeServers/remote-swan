@@ -156,5 +156,36 @@ C
     $config{'swanctl_conf'} = $save;
 }
 
+# ---------------------------------------------------------------------------
+# The "add another pair" button, as shipped.
+#
+# It exists to let the user add as many pairs as they need, one click each. It is raw HTML
+# on purpose: authentic-theme's theme_ui_submit renders the visible control as type=button
+# and hangs the caller's tags on THAT, forwarding only form= to the real hidden submit. A
+# formaction passed through &ui_submit is therefore dropped, the form posts to
+# save_tunnel.cgi, and the tunnel gets SAVED instead of gaining a block. That failure is
+# invisible under the stock theme, so assert the shape here rather than trust review.
+# ---------------------------------------------------------------------------
+{
+    my $ed = &read_file_contents("./edit_tunnel.cgi");
+    &ok($ed =~ /name='addkid'.{0,80}formaction='edit_tunnel\.cgi'/s,
+        "the add button carries formaction=edit_tunnel.cgi");
+    &ok($ed !~ /ui_submit\([^)]{0,200}addkid/s,
+        "...and is NOT routed through ui_submit (authentic-theme drops formaction there)");
+    # Redrawing from the POST is what makes the round-trip lossless. The defined() test in
+    # fv() is the part that is easy to "simplify" away, and doing so silently unsets the
+    # strict/mode/start radios on every newly added block.
+    &ok($ed =~ /sub fv\b.{0,200}!defined\(\$in\{\$name\}\)/s,
+        "fv() falls back on ABSENT, not merely on !\$repost");
+    &ok($ed !~ /edit_netsadd.{0,80}ui_table_start/s,
+        "edit_netsadd is the button label, no longer a blank block's heading");
+
+    my $sv = &read_file_contents("./save_tunnel.cgi");
+    &ok($sv =~ /\$in\{'addkid'\}\s*&&\s*&error/,
+        "save_tunnel.cgi refuses an addkid post rather than saving silently");
+    &ok($sv =~ /\$nkids = \$max_children if/ && $ed =~ /\$max_children if/,
+        "both sides clamp nkids to \$max_children");
+}
+
 print "\n== $pass passed, $fail failed ==\n";
 exit($fail?1:0);

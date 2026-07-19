@@ -53,6 +53,12 @@ use WebminCore;
 # do 'service-lib.pl' fails silently here (the stock ipsec module still uses that form).
 do './service-lib.pl';
 
+# Ceiling on traffic-selector pairs (swanctl children) per tunnel. Not a limit anyone will
+# meet by hand -- it exists because the editor's block count and save_tunnel.cgi's parse
+# loop are both driven by an 'nkids' form field, and that is attacker-controlled input
+# driving a loop. Shared so the two cannot disagree about where the ceiling is.
+$max_children = 64;
+
 # detect_backend()
 # Returns 'swanctl', 'stroke' or undef.
 #
