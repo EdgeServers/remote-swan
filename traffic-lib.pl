@@ -266,10 +266,17 @@ my $file = &charon_logfile();
 if (!$file) {
 	return "<p style='color:#888'>".&html_escape($text{'live_lognone'})."</p>";
 	}
-&foreign_require("syslog", "syslog-lib.pl");
 &foreign_require("proc", "proc-lib.pl");
 # catter_command handles .gz/.xz/plain; tail the end; grep the daemon's own lines.
-my $cat = &syslog::catter_command($file);
+# The syslog module is optional -- fall back to a plain cat when it isn't installed.
+my $cat;
+if (&foreign_check("syslog")) {
+	&foreign_require("syslog", "syslog-lib.pl");
+	$cat = &syslog::catter_command($file);
+	}
+else {
+	$cat = "cat ".quotemeta($file);
+	}
 my $cmd = "($cat) 2>/dev/null | grep -a -i -E 'charon|ipsec|swanctl|strongswan' | ".
 	  "tail -n ".int($lines);
 my $out = &backquote_command($cmd);

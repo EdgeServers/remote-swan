@@ -2,6 +2,6 @@ name=remotSwan
 desc=remotSwan IPsec VPN
 category=net
 os_support=*-linux
-depends=net init proc syslog 2.651
+depends=net init proc 2.651
 longdesc=Manage StrongSwan site-to-site tunnels and road-warrior clients, using either the modern swanctl.conf/vici stack or the legacy ipsec.conf/stroke stack.
 version=1.0
