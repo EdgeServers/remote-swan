@@ -1,3 +1,9 @@
+---- Changes since 1.1 ----
+Fixed the "add another traffic selector pair" button, which in 1.1 saved the tunnel instead
+of adding a pair. It relied on an HTML formaction= to route itself back to the editor, and
+that does not survive Webmin's themes. The button is now an ordinary submit and the save
+page redraws the editor itself; the form is shared between the two so they cannot drift.
+
 ---- Changes since 1.0 ----
 Traffic selector pairs are now added on demand: the tunnel editor offers an "add another
 traffic selector pair" button instead of always rendering one spare block, so a tunnel that

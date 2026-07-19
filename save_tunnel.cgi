@@ -7,22 +7,37 @@
 #            -> webmin_log -> redirect
 
 require './remotswan-lib.pl';
+require './tunnel-form.pl';
 &ReadParse();
 &error_setup($text{'save_err'});
 
 $access{'tunnels'} == 2 || &error($text{'edit_ecannot'});
 
+my $backend = &detect_backend() || &error($text{'edit_ebackend'});
+
+# ---------------------------------------------------------------------------
+# "Add another traffic selector pair"
+#
+# Not a save at all: redraw the editor from this POST with one more empty block. It lands
+# here rather than in edit_tunnel.cgi because the button is an ordinary submit on the
+# ordinary form -- steering it elsewhere with formaction= does not survive the themes, so
+# whoever receives the POST has to be able to draw the form. See tunnel-form.pl.
+#
+# Ahead of check_writable() on purpose: this writes nothing, and a user who cannot save
+# yet is better off still being able to build up the form than blocked from editing it.
+# Validation is skipped for the same reason -- a half-typed subnet is not an error yet.
+# ---------------------------------------------------------------------------
+if ($in{'addkid'}) {
+	my $t = $in{'new'} ? &new_tunnel_defaults($backend)
+			   : (&get_tunnel($in{'old'}) || &error($text{'edit_egone'}));
+	&show_tunnel_form($t, $in{'new'} ? 1 : 0, $backend, 1);
+	exit;
+	}
+
 # Refuse every write while two charons are active. They bind the same kernel XFRM sockets
 # and write the same SAD/SPD; neither unit declares Conflicts=, so systemd will not stop
 # this. Editing config in that state cannot produce a predictable result.
 &check_writable();
-
-# "Add another traffic selector pair" carries formaction=edit_tunnel.cgi, so it must never
-# reach this script. If it does, a theme has rewritten the form -- and silently saving a
-# tunnel the user was still editing is the wrong way to find that out.
-$in{'addkid'} && &error($text{'save_eaddkid'});
-
-my $backend = &detect_backend() || &error($text{'edit_ebackend'});
 
 # ---------------------------------------------------------------------------
 # Delete

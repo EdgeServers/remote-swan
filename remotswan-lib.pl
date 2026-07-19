@@ -59,6 +59,28 @@ do './service-lib.pl';
 # driving a loop. Shared so the two cannot disagree about where the ceiling is.
 $max_children = 64;
 
+# new_tunnel_defaults(backend)
+# The canonical tunnel a fresh "add tunnel" form starts from. Shared because both scripts
+# that render the editor need the same starting point -- see tunnel-form.pl.
+sub new_tunnel_defaults
+{
+my ($backend) = @_;
+return { 'name' => '',
+	 'backend' => $backend,
+	 'kind' => 'site',
+	 'version' => 2,
+	 'local'  => { 'addrs' => '%defaultroute',
+		       'auths' => [ { 'auth' => 'psk', 'certs' => [], 'cacerts' => [] } ] },
+	 'remote' => { 'addrs' => '',
+		       'auths' => [ { 'auth' => 'psk', 'certs' => [], 'cacerts' => [] } ] },
+	 'children' => [ { 'local_ts' => [ ], 'remote_ts' => [ ],
+			   'mode' => 'tunnel', 'esp_proposals' => [ ],
+			   'strict' => 1, 'start_action' => 'start' } ],
+	 'proposals' => [ ], 'ike_strict' => 1,
+	 'pools' => [ ], 'vips' => [ ],
+	 'inherited' => { }, 'unknown' => { } };
+}
+
 # detect_backend()
 # Returns 'swanctl', 'stroke' or undef.
 #

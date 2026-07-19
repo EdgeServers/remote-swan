@@ -481,7 +481,6 @@ edit_netsstroke=The legacy ipsec.conf format defines one traffic selector pair p
 save_enots=A tunnel needs at least one traffic selector pair - the networks it carries.
 save_echildname=A traffic selector pair's name must start with a letter or digit, and contain only letters, digits, dots, dashes and underscores.
 save_echilddup=Two traffic selector pairs are both named $1. Names must be unique within a tunnel, or StrongSwan keeps only one of them.
-save_eaddkid=The 'add another traffic selector pair' button reached the save page instead of the editor, so nothing was saved. This usually means the theme rewrote the form. Save the tunnel and edit it again to add the pair.
 
 edit_tphase1=Phase 1 (IKE)
 edit_tphase2=Phase 2 (IPsec)

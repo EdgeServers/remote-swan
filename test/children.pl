@@ -159,32 +159,43 @@ C
 # ---------------------------------------------------------------------------
 # The "add another pair" button, as shipped.
 #
-# It exists to let the user add as many pairs as they need, one click each. It is raw HTML
-# on purpose: authentic-theme's theme_ui_submit renders the visible control as type=button
-# and hangs the caller's tags on THAT, forwarding only form= to the real hidden submit. A
-# formaction passed through &ui_submit is therefore dropped, the form posts to
-# save_tunnel.cgi, and the tunnel gets SAVED instead of gaining a block. That failure is
-# invisible under the stock theme, so assert the shape here rather than trust review.
+# It exists to let the user add as many pairs as they need, one click each. The round-trip
+# MUST NOT depend on the browser honouring an HTML formaction=: authentic-theme's
+# theme_ui_submit (authentic.pl:934) renders the visible control as type=button and hangs
+# the caller's tags on THAT, and its JavaScript submits forms programmatically to
+# form.action regardless. That was the first implementation and it saved the tunnel instead
+# of adding a block. So the button is an ordinary submit and save_tunnel.cgi redraws.
 # ---------------------------------------------------------------------------
 {
+    my $fm = &read_file_contents("./tunnel-form.pl");
+    my $sv = &read_file_contents("./save_tunnel.cgi");
     my $ed = &read_file_contents("./edit_tunnel.cgi");
-    &ok($ed =~ /name='addkid'.{0,80}formaction='edit_tunnel\.cgi'/s,
-        "the add button carries formaction=edit_tunnel.cgi");
-    &ok($ed !~ /ui_submit\([^)]{0,200}addkid/s,
-        "...and is NOT routed through ui_submit (authentic-theme drops formaction there)");
+
+    &ok($fm =~ /ui_submit\(\$text\{'edit_netsadd'\}, "addkid"\)/,
+        "the add button is a plain submit named addkid");
+    # Comments may discuss formaction -- they explain why it is not used. No emitted
+    # markup may contain it.
+    &ok(!(grep { /formaction/ && !/^\s*#/ } split(/\n/, "$fm\n$ed\n$sv")),
+        "...and no emitted markup relies on formaction");
+    &ok($sv =~ /if \(\$in\{'addkid'\}\).{0,400}show_tunnel_form\([^)]*1\);.{0,40}exit;/s,
+        "save_tunnel.cgi redraws the form on addkid and never falls through to the save");
+    # Ordering matters: the redraw must happen before the validation that would reject a
+    # half-typed form the user is still building.
+    &ok($sv =~ /\$in\{'addkid'\}.{0,400}exit;.{0,4000}save_ename/s,
+        "...and does so BEFORE any field validation");
+
     # Redrawing from the POST is what makes the round-trip lossless. The defined() test in
     # fv() is the part that is easy to "simplify" away, and doing so silently unsets the
     # strict/mode/start radios on every newly added block.
-    &ok($ed =~ /sub fv\b.{0,200}!defined\(\$in\{\$name\}\)/s,
+    &ok($fm =~ /sub fv\b.{0,200}!defined\(\$in\{\$name\}\)/s,
         "fv() falls back on ABSENT, not merely on !\$repost");
-    &ok($ed !~ /edit_netsadd.{0,80}ui_table_start/s,
+    &ok($fm !~ /edit_netsadd.{0,80}ui_table_start/s,
         "edit_netsadd is the button label, no longer a blank block's heading");
-
-    my $sv = &read_file_contents("./save_tunnel.cgi");
-    &ok($sv =~ /\$in\{'addkid'\}\s*&&\s*&error/,
-        "save_tunnel.cgi refuses an addkid post rather than saving silently");
-    &ok($sv =~ /\$nkids = \$max_children if/ && $ed =~ /\$max_children if/,
+    &ok($sv =~ /\$nkids = \$max_children if/ && $fm =~ /\$max_children if/,
         "both sides clamp nkids to \$max_children");
+    # Both entry points must draw the same form, or they drift.
+    &ok($ed =~ /require '\.\/tunnel-form\.pl'/ && $sv =~ /require '\.\/tunnel-form\.pl'/,
+        "editor and save page share one renderer");
 }
 
 print "\n== $pass passed, $fail failed ==\n";
