@@ -1,3 +1,12 @@
+---- Changes since 1.9 ----
+Starting the daemon no longer reports a configuration error when there is none. charon tries
+a fixed list of plugins and logs every one its build does not include - a stock Debian or
+Ubuntu box fails a dozen (tpm, rdrand, gcrypt, af-alg, curve25519 and friends) on every
+start - and those lines were being shown as "the daemon started, but reported errors while
+loading its configuration". Crying wolf after every start is worse than silence: it teaches
+you to dismiss the one banner that matters. Real load errors are still reported, including
+when they appear in the middle of plugin noise.
+
 ---- Changes since 1.8 ----
 An existing pre-shared key is now locked in the tunnel editor. The field renders read-only
 and greyed until "Change the pre-shared key" is ticked, so a working tunnel's key cannot be

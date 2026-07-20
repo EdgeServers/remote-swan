@@ -372,6 +372,14 @@ for (my $i = 0; $i < @ipsec_logfiles; $i++) {
 		# unrelated noise on a busy box.
 		next if ($l !~ /\b(charon|ipsec|swanctl|starter)\b/i);
 		next if ($l !~ /\b(error|failed|unable|invalid|rejected|no config)\b/i);
+		# A plugin charon cannot load is not a configuration error. It tries a fixed
+		# list and logs every one its build does not include -- a stock Debian or
+		# Ubuntu box fails a dozen (tpm, rdrand, gcrypt, af-alg, curve25519, chapoly,
+		# ...) on every start, none of which says anything about the tunnels. Reporting
+		# them here cried wolf after every single start, which is worse than saying
+		# nothing: it teaches people to dismiss the one message that matters when a
+		# real config error does occur.
+		next if ($l =~ /plugin\s+'[^']*':\s*failed to load/i);
 		$l =~ s/^(\S+)\s+(\d+)\s+(\d+:\d+:\d+)\s+(\S+)\s+//;
 		push(@errs, $l);
 		}
