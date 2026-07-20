@@ -493,7 +493,11 @@ my %oldv = map { join("\0", @{$_->[0]}) => $_->[1] } @$old;
 # those to multi-line first -- otherwise editing or adding a member of an inline section
 # would splice through its braces. Done only when something actually changes, so a no-op
 # save still leaves the file byte-identical.
-if (&sw_any_change($new, \%oldv) && &sw_deinline($fresh)) {
+# Removing a traffic selector pair counts as a change for this purpose even though no
+# setting differs: the pair's whole section is about to be spliced out, and doing that to
+# an inline `children { a {...} b {...} }` would splice through its braces.
+if ((&sw_any_change($new, \%oldv) || &sw_orphan_children($fresh, $t)) &&
+    &sw_deinline($fresh)) {
 	$tree = &get_swanctl_config();
 	$fresh = &swanctl_find_conn($tree, $conn->{'name'}) || $conn;
 	$cur = &swanctl_to_canonical($tree, $fresh);
@@ -503,6 +507,20 @@ if (&sw_any_change($new, \%oldv) && &sw_deinline($fresh)) {
 
 my ($eff) = &swanctl_effective($tree, $fresh);
 my $changed = 0;
+
+# Children the file still has but the model no longer does -- the user removed a traffic
+# selector pair. This has to happen explicitly: canonical_to_swanctl only emits settings
+# for children that still EXIST, so the loop below never visits a removed one and its
+# section would survive untouched. Deleting a pair looked like it worked and silently did
+# nothing at all until this was added.
+#
+# Before the settings loop, so the tree the loop walks is already renumbered.
+foreach my $m (&sw_orphan_children($fresh, $t)) {
+	my $kids = $m->{'parent'};
+	&delete_node($m, $tree);
+	$kids->{'members'} = [ grep { $_ ne $m } @{$kids->{'members'} || []} ];
+	$changed++;
+	}
 
 foreach my $e (@$new) {
 	my ($path, $nv) = @$e;
@@ -554,6 +572,22 @@ foreach my $e (@$new) {
 	$changed++;
 	}
 return $changed ? 1 : 0;
+}
+
+# sw_orphan_children(&conn, &tunnel)
+# The children.<name> sections present in the file that the tunnel no longer carries.
+#
+# Names are how a child is identified on disk, and save_tunnel.cgi derives an unnamed
+# child's name from the tunnel exactly as canonical_to_swanctl does, so the same fallback
+# is used here -- otherwise renaming nothing would look like "delete every child and add
+# them all back".
+sub sw_orphan_children
+{
+my ($conn, $t) = @_;
+my $kids = &swanctl_subsection($conn, 'children') || return ( );
+my %keep = map { ($_->{'name'} || $t->{'name'}) => 1 } @{$t->{'children'} || []};
+return grep { $_->{'section'} && defined($_->{'name'}) && !$keep{$_->{'name'}} }
+	    @{$kids->{'members'} || []};
 }
 
 # create_swanctl_tunnel(&tunnel)

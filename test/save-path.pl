@@ -19,11 +19,12 @@
 # that to the CGI. The renderer and the save path are checked against each other rather
 # than each against a hand-written fixture that agrees with neither.
 #
-# The CGIs are run for real -- only their I/O edges are stubbed. NOTE: the delete and
-# addkid branches both call exit() and would end this process, so they are not driven
-# through here.
+# The CGIs are run for real -- only their I/O edges are stubbed -- and in a forked child,
+# so the add-pair and remove-pair branches, which redraw the form and exit() rather than
+# saving, can be driven too. Assertions therefore read state back from disk.
 use lib "/home/desktop/projects/remotSwan/test/lib";
 use WebminCore;
+use POSIX ();
 our (%config, %text, %access, %in, %FIELD);
 chdir("/home/desktop/projects/remotSwan");
 &read_file("./config-debian-linux", \%config);
@@ -84,16 +85,39 @@ sub pool    { my ($n) = @_; &uncache(); return &get_pool($n); }
 
 # run_cgi(file) -- execute a save CGI against the current %in.
 # Returns the error message it died with, or undef if it completed.
+#
+# Forked, because the CGI can legitimately call exit(): the add-pair and remove-pair
+# branches redraw the form and exit rather than saving, and running those in-process would
+# end the test run. The child does the real work -- config writes land on disk exactly as
+# they would in Webmin -- and reports back through a file, since nothing in memory
+# survives. Anything the parent needs to assert on must therefore be read from disk.
 sub run_cgi
 {
 my ($cgi) = @_;
 $REDIRECTED = undef;
-my $out = "";
-open(my $old, ">&", \*STDOUT); close(STDOUT); open(STDOUT, ">", \$out);
-my $ok = eval { do "./$cgi"; die $@ if $@; 1 };
-my $err = $@;
-close(STDOUT); open(STDOUT, ">&", $old); close($old);
-return $ok ? undef : ($err =~ s/\n$//r);
+my $errf = "/tmp/rswan-save-err.$$";
+unlink("$errf.redir");
+unlink($errf);
+my $pid = fork();
+defined($pid) || die "fork: $!";
+if (!$pid) {
+	my $out = "";
+	close(STDOUT); open(STDOUT, ">", \$out);
+	my $ok = eval { do "./$cgi"; die $@ if $@; 1 };
+	my $err = $ok ? "" : $@;
+	open(my $e, ">", $errf); print $e $err; close($e);
+	# The redirect happened in here, so say so -- the parent's copy never changed.
+	if (defined($REDIRECTED)) {
+		open(my $r, ">", "$errf.redir"); print $r $REDIRECTED; close($r);
+		}
+	POSIX::_exit(0);
+	}
+waitpid($pid, 0);
+my $err = -r $errf ? &read_file_contents($errf) : "";
+$REDIRECTED = -r "$errf.redir" ? &read_file_contents("$errf.redir") : undef;
+unlink($errf, "$errf.redir");
+$err =~ s/\n$//;
+return $err eq '' ? undef : $err;
 }
 
 # post_for(&tunnel, new?) -- render the editor for this tunnel and return the %in a browser
@@ -224,6 +248,51 @@ print "\n== adding a second pair through the form ==\n";
 }
 
 # ---------------------------------------------------------------------------
+print "\n== removing a pair with the Remove button ==\n";
+# The button is a submit; save_tunnel.cgi turns it into a redraw with that block gone and
+# the rest renumbered. Then the user saves, and the pair must actually leave the config --
+# which the old checkbox never managed: it skipped the child on the way through and the
+# writer, seeing no settings for it, left the whole section in the file.
+{
+    my $t = &tunnel('sitea');
+    &is(scalar(@{$t->{'children'}}), 2, "starting from two pairs");
+    %in = &post_for($t, 0);
+    &is($in{'nkids'}, 2, "the form carries two blocks");
+    &ok(defined($in{'ts_1_local'}), "block 1 is the second pair");
+
+    # Click Remove on block 0 -- the FIRST one, so renumbering is actually exercised.
+    my %kept = %in;
+    &drop_ts_block(\%in, 0, 2);
+    &is($in{'nkids'}, 1, "the form is down to one block");
+    &is($in{'ts_0_local'}, $kept{'ts_1_local'},
+        "the surviving pair moved down into slot 0");
+    &ok(!exists($in{'ts_1_local'}), "and nothing is left in slot 1");
+
+    my $err = &run_cgi("save_tunnel.cgi");
+    &ok(!defined($err), "saving after a removal succeeds".(defined($err) ? " -- $err" : ""));
+
+    my $after = &tunnel('sitea');
+    &is(scalar(@{$after->{'children'}}), 1, "the tunnel is down to one pair");
+    &is($after->{'children'}->[0]->{'local_ts'}->[0], '172.16.0.0/24',
+        "the pair that survived is the one that was NOT removed");
+    my $file = &read_file_contents($config{'swanctl_addfile'});
+    &ok($file !~ /10\.0\.0\.0\/24/,
+        "the removed pair is gone from the FILE, not just from the model");
+}
+
+print "\n== the last pair cannot be removed ==\n";
+{
+    my $t = &tunnel('sitea');
+    &is(scalar(@{$t->{'children'}}), 1, "one pair left");
+    %in = &post_for($t, 0);
+    # save_tunnel.cgi guards on $nk > 1, so a forged delkid on the last block is ignored
+    # rather than producing a tunnel with no traffic selectors.
+    $in{'delkid_0'} = 'Remove';
+    my $err = &run_cgi("save_tunnel.cgi");
+    &ok(!defined($err), "a forged removal of the last pair does not error");
+    &is(scalar(@{&tunnel('sitea')->{'children'}}), 1, "...and the pair is still there");
+}
+
 print "\n== blank blocks are still discarded ==\n";
 # ---------------------------------------------------------------------------
 {
@@ -234,7 +303,8 @@ print "\n== blank blocks are still discarded ==\n";
     my $err = &run_cgi("save_tunnel.cgi");
     &ok(!defined($err), "save succeeds".(defined($err) ? " -- $err" : ""));
     my $after = &tunnel('sitea');
-    &is(scalar(@{$after->{'children'}}), 2, "the empty blocks added nothing");
+    # One pair by this point: the removal tests above took the other one out.
+    &is(scalar(@{$after->{'children'}}), 1, "the empty blocks added nothing");
 }
 
 # ---------------------------------------------------------------------------
@@ -269,6 +339,15 @@ print "\n== the errors that SHOULD fire still do ==\n";
 }
 
 # ---------------------------------------------------------------------------
+print "\n== the version shown in the title comes from module.info ==\n";
+{
+    # Read from the file rather than hardcoded, so the number on the page is by
+    # construction the number make-dist.sh puts in the package filename.
+    my %info; &read_file("./module.info", \%info);
+    &is(&module_version(), $info{'version'}, "module_version() matches module.info");
+    &ok(&module_version() =~ /^\d+\.\d+/, "...and looks like a version");
+}
+
 print "\n== pools have the identical bug, so cover them the same way ==\n";
 # ---------------------------------------------------------------------------
 {

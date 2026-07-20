@@ -274,7 +274,10 @@ my $nondisk = scalar(@{$t->{'children'} || []});
 # Each click of the button adds one. The clamp is not a UX limit anyone will reach; nkids
 # is attacker-controlled input driving a render loop, and unbounded here means unbounded
 # work per request.
-my $nblocks = $repost ? int($in{'nkids'}) + 1
+# Only the Add button grows the form. A Remove repost arrives with nkids already reduced
+# and the surviving blocks renumbered by drop_ts_block(), so it must be taken as-is --
+# adding one here would put the block straight back as an empty one.
+my $nblocks = $repost ? int($in{'nkids'}) + ($in{'addkid'} ? 1 : 0)
 		      : ($multi ? scalar(@kids) : 1);
 $nblocks = 1 if ($nblocks < 1 || !$multi);
 $nblocks = $max_children if ($nblocks > $max_children);
@@ -360,13 +363,17 @@ for (my $i = 0; $i < $nblocks; $i++) {
 			" ".$text{'edit_netsnamehint'});
 		}
 
-	# Deleting is emptying the selectors, but that is not discoverable, so say it. Only
-	# for blocks that exist on disk: an added-but-unsaved one is discarded by leaving it
-	# blank, and a second mechanism for that would just be noise.
-	if ($ondisk && $multi && $nondisk > 1 && !$ro) {
+	# Remove. Symmetric with "add another pair": an ordinary submit that save_tunnel.cgi
+	# turns straight back into a redraw, so the block disappears immediately rather than
+	# on some later save. Offered on any block once there are two, including one just
+	# added -- clicking Add by mistake should be undoable.
+	#
+	# The last pair has no Remove: a tunnel with no traffic selectors is refused on save
+	# (save_enots), so offering it would only lead to an error.
+	if ($multi && $nblocks > 1 && !$ro) {
 		print &ui_table_row($text{'edit_netsdel'},
-			&ui_checkbox("ts_${i}_del", 1, $text{'edit_netsdelyes'},
-				     $repost && $in{"ts_${i}_del"} ? 1 : 0));
+			&ui_submit($text{'edit_netsdelgo'}, "delkid_${i}")." ".
+			$text{'edit_netsdelhint'});
 		}
 
 	print &ui_table_end();
@@ -459,6 +466,26 @@ sub fv
 {
 my ($name, $saved) = @_;
 return (!$repost || !defined($in{$name})) ? $saved : $in{$name};
+}
+
+# drop_ts_block(&in, i, nkids)
+# Take traffic selector block <i> out of a posted form, closing the gap.
+#
+# The blocks are addressed by index (ts_0_*, ts_1_*, ...) and the renderer draws 0..nkids-1,
+# so a hole would render as an empty block rather than as nothing. Everything above the
+# removed index shifts down one.
+sub drop_ts_block
+{
+my ($in, $i, $nkids) = @_;
+delete $in->{$_} foreach (grep { /^ts_${i}_/ } keys %$in);
+foreach my $n ($i + 1 .. $nkids - 1) {
+	foreach my $k (grep { /^ts_${n}_/ } keys %$in) {
+		my $to = $k;
+		$to =~ s/^ts_${n}_/"ts_".($n - 1)."_"/e;
+		$in->{$to} = delete $in->{$k};
+		}
+	}
+$in->{'nkids'} = $nkids - 1;
 }
 
 # fv_opt(name, saved)

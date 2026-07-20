@@ -5,7 +5,12 @@
 
 require './remotswan-lib.pl';
 
-&ui_print_header(undef, $text{'index_title'}, "", "intro", 1, 1, 0,
+# The module's own version goes in the title. Which remotSwan is running is the first
+# thing worth knowing when reporting a problem, and it is otherwise only visible in
+# Webmin's module list.
+my $ver = &module_version();
+&ui_print_header(undef, $text{'index_title'}.($ver ne '' ? " ".&html_escape($ver) : ""),
+		 "", "intro", 1, 1, 0,
 		 &help_search_link("strongswan", "doc", "google"));
 
 my $backend = &detect_backend();

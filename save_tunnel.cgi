@@ -16,20 +16,29 @@ $access{'tunnels'} == 2 || &error($text{'edit_ecannot'});
 my $backend = &detect_backend() || &error($text{'edit_ebackend'});
 
 # ---------------------------------------------------------------------------
-# "Add another traffic selector pair"
+# The traffic-selector-pair buttons: "add another pair" and "remove this pair"
 #
-# Not a save at all: redraw the editor from this POST with one more empty block. It lands
-# here rather than in edit_tunnel.cgi because the button is an ordinary submit on the
-# ordinary form -- steering it elsewhere with formaction= does not survive the themes, so
-# whoever receives the POST has to be able to draw the form. See tunnel-form.pl.
+# Neither is a save. Both redraw the editor from this POST -- one block more, or one block
+# fewer. They land here rather than in edit_tunnel.cgi because they are ordinary submits on
+# the ordinary form: steering a button elsewhere with formaction= does not survive the
+# themes, so whoever receives the POST has to be able to draw the form. See tunnel-form.pl.
 #
-# Ahead of check_writable() on purpose: this writes nothing, and a user who cannot save
-# yet is better off still being able to build up the form than blocked from editing it.
+# Ahead of check_writable() on purpose: this writes nothing, and a user who cannot save yet
+# is better off still being able to build up the form than blocked from editing it.
 # Validation is skipped for the same reason -- a half-typed subnet is not an error yet.
+#
+# Removing only takes a pair off the FORM. It leaves the configuration when the user saves,
+# which is what the button's hint says.
 # ---------------------------------------------------------------------------
-if ($in{'addkid'}) {
+my ($delkid) = map { /^delkid_(\d+)$/ ? $1 : () } keys %in;
+if ($in{'addkid'} || defined($delkid)) {
 	my $t = $in{'new'} ? &new_tunnel_defaults($backend)
 			   : (&get_tunnel($in{'old'}) || &error($text{'edit_egone'}));
+	if (defined($delkid)) {
+		my $nk = int($in{'nkids'}) || 1;
+		$nk = $max_children if ($nk > $max_children);
+		&drop_ts_block(\%in, $delkid, $nk) if ($delkid < $nk && $nk > 1);
+		}
 	&show_tunnel_form($t, $in{'new'} ? 1 : 0, $backend, 1);
 	exit;
 	}
@@ -104,7 +113,10 @@ my @children;
 my $nkids = int($in{'nkids'}) || 1;
 $nkids = $max_children if ($nkids > $max_children);
 for (my $i = 0; $i < $nkids; $i++) {
-	next if ($in{"ts_${i}_del"});
+	# No ts_<i>_del here: removing a pair is now a button that takes the block off the
+	# form before it ever reaches this loop, so a pair the user removed simply is not in
+	# the POST. The old checkbox only skipped the child on the way through, which the
+	# writer then never noticed -- the pair stayed in the config.
 	my @lts = &split_list($in{"ts_${i}_local"});
 	my @rts = &split_list($in{"ts_${i}_remote"});
 	# An empty block is the "add another" slot, left alone. Not an error.

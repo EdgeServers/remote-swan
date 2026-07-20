@@ -1,3 +1,15 @@
+---- Changes since 1.5 ----
+Removing a traffic selector pair now actually removes it. The "remove this pair" checkbox
+only skipped the pair on the way through the save; the writer, seeing no settings for a
+child that no longer existed, left its whole section in the config. Deleting a pair looked
+like it worked and silently did nothing. The swanctl writer now deletes the leftover
+section, including where the children are written with inline braces.
+Removing is a button rather than a checkbox, matching "add another pair": the pair leaves
+the form as soon as you click, and leaves the configuration when you save. It is offered on
+any pair once there are two -- including one just added, so clicking Add by mistake can be
+undone -- and never on the last one, since a tunnel with no traffic selectors is refused.
+The main page title now carries the module version, read from module.info.
+
 ---- Changes since 1.4 ----
 Repackaged. No functional changes since 1.4 -- this is a version bump so the package carries
 a distinct filename and Webmin offers it as an upgrade over an installed 1.4.

@@ -27,6 +27,8 @@ sub ok { my $m = pop; my $c = @_ ? $_[0] : 0;
          return $c ? 1 : 0; }
 sub is { my ($g,$w,$m)=@_; &ok(defined($g)&&$g eq $w,"$m: got '".(defined($g)?$g:'undef')."' want '$w'"); }
 sub slurp { my ($p)=@_; do { local $/; open(my $h,"<",$p); my $x=<$h>; close($h); $x } }
+sub write_conf { my ($p,$c)=@_; open(my $h,">",$p) or die "$p: $!"; print $h $c; close($h);
+                 delete $WebminCore::FLC{$p}; }
 
 open(my $h,">","$fx/swanctl.conf"); print $h "include conf.d/*.conf\n"; close($h);
 
@@ -157,6 +159,84 @@ C
 }
 
 # ---------------------------------------------------------------------------
+# Removing a pair must actually remove it.
+#
+# canonical_to_swanctl only emits settings for children that still exist, so a removed
+# one is never visited by the settings loop and its section survived untouched: deleting
+# a traffic selector pair looked like it worked and silently did nothing. The whole
+# section has to be deleted outright.
+# ---------------------------------------------------------------------------
+{
+    my $f = "$fx/conf.d/del.conf";
+    &write_conf($f, <<'C');
+connections {
+    dl {
+        local_addrs = 1.1.1.1
+        children {
+            dl {
+                local_ts = 10.0.0.0/24
+                remote_ts = 10.9.0.0/24
+            }
+            dl-2 {
+                local_ts = 172.16.0.0/24
+                remote_ts = 172.17.0.0/24
+            }
+            dl-3 {
+                local_ts = 192.168.5.0/24
+                remote_ts = 192.168.6.0/24
+            }
+        }
+    }
+}
+C
+    my $save = $config{'swanctl_conf'};
+    $config{'swanctl_conf'} = $f;
+    delete $WebminCore::FLC{$f};
+    my ($t) = grep { $_->{'name'} eq 'dl' } &list_swanctl_tunnels();
+    &is(scalar(@{$t->{'children'}}), 3, "three pairs to start with");
+
+    # Drop the MIDDLE one -- an end-of-list removal could pass by accident.
+    $t->{'children'} = [ grep { $_->{'name'} ne 'dl-2' } @{$t->{'children'}} ];
+    &save_swanctl_tunnel($t);
+    delete $WebminCore::FLC{$f};
+    my $out = slurp($f);
+    &ok($out !~ /dl-2/, "the removed pair is GONE from the file, not just from the model");
+    &ok($out =~ /dl-3 \{/ && $out =~ /192\.168\.5\.0/,
+        "...and the pair after it survived intact");
+    &ok($out =~ /local_ts = 10\.0\.0\.0\/24/, "...as did the one before it");
+    my ($rt) = grep { $_->{'name'} eq 'dl' } &list_swanctl_tunnels();
+    &is(scalar(@{$rt->{'children'}}), 2, "two pairs re-parse");
+    &ok($out =~ /local_addrs = 1\.1\.1\.1/, "the rest of the connection is untouched");
+    $config{'swanctl_conf'} = $save;
+}
+
+# The same, but where the children live in INLINE braces. Deleting a nested inline section
+# by line range would splice through the enclosing braces, so the writer has to de-inline
+# first -- and a removal registers no changed SETTING, which is what made this easy to miss.
+{
+    my $f = "$fx/conf.d/delinline.conf";
+    &write_conf($f, "connections {\n    il {\n        children {\n".
+                    "            a { local_ts = 10.1.0.0/24 }\n".
+                    "            b { local_ts = 10.2.0.0/24 }\n".
+                    "        }\n    }\n}\n");
+    my $save = $config{'swanctl_conf'};
+    $config{'swanctl_conf'} = $f;
+    delete $WebminCore::FLC{$f};
+    my ($t) = grep { $_->{'name'} eq 'il' } &list_swanctl_tunnels();
+    &is(scalar(@{$t->{'children'}}), 2, "two inline pairs parse");
+    $t->{'children'} = [ grep { $_->{'name'} ne 'b' } @{$t->{'children'}} ];
+    &save_swanctl_tunnel($t);
+    delete $WebminCore::FLC{$f};
+    my $out = slurp($f);
+    my ($o, $c) = (scalar(() = $out =~ /\{/g), scalar(() = $out =~ /\}/g));
+    &is($o, $c, "braces still balance after removing an inline pair");
+    my ($rt) = grep { $_->{'name'} eq 'il' } &list_swanctl_tunnels();
+    &is(scalar(@{$rt->{'children'}}), 1, "one pair left, and the file still parses");
+    &is($rt->{'children'}->[0]->{'local_ts'}->[0], '10.1.0.0/24', "the right one survived");
+    $config{'swanctl_conf'} = $save;
+}
+
+# ---------------------------------------------------------------------------
 # The "add another pair" button, as shipped.
 #
 # It exists to let the user add as many pairs as they need, one click each. The round-trip
@@ -177,8 +257,10 @@ C
     # markup may contain it.
     &ok(!(grep { /formaction/ && !/^\s*#/ } split(/\n/, "$fm\n$ed\n$sv")),
         "...and no emitted markup relies on formaction");
-    &ok($sv =~ /if \(\$in\{'addkid'\}\).{0,400}show_tunnel_form\([^)]*1\);.{0,40}exit;/s,
-        "save_tunnel.cgi redraws the form on addkid and never falls through to the save");
+    &ok($sv =~ /if \(\$in\{'addkid'\} \|\| defined\(\$delkid\)\).{0,600}show_tunnel_form\([^)]*1\);.{0,40}exit;/s,
+        "save_tunnel.cgi redraws on either button and never falls through to the save");
+    &ok($sv !~ /ts_\$\{i\}_del/,
+        "the old delete CHECKBOX is gone -- it skipped the child but never removed it");
     # Ordering matters: the redraw must happen before the validation that would reject a
     # half-typed form the user is still building.
     &ok($sv =~ /\$in\{'addkid'\}.{0,400}exit;.{0,4000}save_ename/s,

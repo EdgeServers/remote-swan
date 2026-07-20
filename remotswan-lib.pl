@@ -59,6 +59,23 @@ do './service-lib.pl';
 # driving a loop. Shared so the two cannot disagree about where the ceiling is.
 $max_children = 64;
 
+# module_version()
+# This module's own version, from its module.info.
+#
+# Read from the file rather than hardcoded so it cannot drift from what was actually
+# shipped -- make-dist.sh takes the package name and version from the same line, so the
+# number on the page is by construction the number in the .wbm.gz. Returns '' if the file
+# is unreadable, which is not worth an error: a missing version should cost a title
+# suffix, not the page.
+sub module_version
+{
+return $module_version_cache if (defined($module_version_cache));
+my %info;
+&read_file("$module_root_directory/$module_name/module.info", \%info) ||
+	&read_file("./module.info", \%info);
+return $module_version_cache = ($info{'version'} || '');
+}
+
 # new_tunnel_defaults(backend)
 # The canonical tunnel a fresh "add tunnel" form starts from. Shared because both scripts
 # that render the editor need the same starting point -- see tunnel-form.pl.
