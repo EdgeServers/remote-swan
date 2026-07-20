@@ -1,3 +1,7 @@
+---- Changes since 1.6 ----
+Repackaged. No functional changes since 1.6 -- a version bump so the package carries a
+distinct filename and Webmin offers it as an upgrade over an installed 1.6.
+
 ---- Changes since 1.5 ----
 Removing a traffic selector pair now actually removes it. The "remove this pair" checkbox
 only skipped the pair on the way through the save; the writer, seeing no settings for a
