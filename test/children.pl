@@ -200,6 +200,29 @@ C
     # Actually REQUIRE it, the way the CGIs do. `perl -c` does not execute a runtime
     # require, so a library missing its trailing "1;" compiles clean and then dies with
     # "did not return a true value" on the first real page load. That shipped once.
+    # What the INSTALLED theme actually emits for that button. This is the check that
+    # would have caught the formaction attempt: authentic-theme renders the visible
+    # control as type=button and forwards only form= to the real hidden submit, so a
+    # formaction never reached anything that submits and the form saved instead of adding
+    # a block. Skipped where the theme is not installed, since it is not ours to ship.
+    my $theme = "/usr/share/webmin/authentic-theme/authentic.pl";
+    if (-r $theme && -r "/usr/share/webmin/ui-lib.pl") {
+        my $html = `perl -e '
+            \$root="/usr/share/webmin"; push(\@INC,\$root);
+            require "\$root/web-lib-funcs.pl"; require "\$root/ui-lib.pl";
+            { no warnings "redefine";
+              *main::get_button_style = sub { ("", "default", "") }; }
+            { no warnings; do "\$root/authentic-theme/authentic.pl"; }
+            print &theme_ui_submit("Add another pair", "addkid");' 2>/dev/null`;
+        &ok($html =~ /type="submit"[^>]*name="addkid"/,
+            "under authentic-theme the button still yields a REAL submit named addkid");
+        &ok($html !~ /formaction/,
+            "...and the theme is not being asked to honour a formaction");
+        }
+    else {
+        print "  (skip: authentic-theme not installed)\n";
+        }
+
     my $ok = eval { require './tunnel-form.pl'; 1 };
     &ok($ok, "tunnel-form.pl can actually be require'd".($ok ? "" : " -- $@"));
     &ok(defined(&show_tunnel_form), "...and defines show_tunnel_form()");
