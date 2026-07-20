@@ -163,6 +163,75 @@ print "== create a tunnel through save_tunnel.cgi ==\n";
 }
 
 # ---------------------------------------------------------------------------
+print "\n== what gets WRITTEN must be valid swanctl syntax ==\n";
+# roundtrip.pl has 169 assertions and none of them notice this: %defaultroute round-trips
+# perfectly and is still wrong. swanctl.conf(5) does not accept it -- charon takes it for a
+# DNS name, logs "resolving '%defaultroute' failed", then cannot determine a source address
+# and assumes it is behind NAT. Every tunnel this module created carried it.
+{
+    # The default a NEW tunnel form starts from, per backend. This is where it came from:
+    # the default was %defaultroute for both, so every swanctl tunnel started out invalid.
+    &is(&new_tunnel_defaults('swanctl')->{'local'}->{'addrs'}, '%any',
+        "a new swanctl tunnel defaults to %any");
+    &is(&new_tunnel_defaults('stroke')->{'local'}->{'addrs'}, '%defaultroute',
+        "...and a stroke one still to %defaultroute, which ipsec.conf does accept");
+
+    my $file = &read_file_contents($config{'swanctl_addfile'});
+    &ok($file !~ /%defaultroute/,
+        "no %defaultroute reaches a swanctl config -- it is ipsec.conf syntax");
+    &ok($file =~ /local_addrs/, "...and local_addrs was actually written");
+
+    # A tunnel still carrying the bad value must be repaired by saving it, not preserved.
+    my $t = &tunnel('sitea');
+    $t->{'local'}->{'addrs'} = '%defaultroute';
+    &save_swanctl_tunnel($t);
+    &uncache();
+    my $after = &read_file_contents($config{'swanctl_addfile'});
+    &ok($after !~ /%defaultroute/, "an existing tunnel carrying it is repaired on save");
+    &ok($after =~ /local_addrs = %any/, "...rewritten as %any, which means the same thing");
+
+    # put the real address back for the tests that follow
+    my $fix = &tunnel('sitea');
+    $fix->{'local'}->{'addrs'} = '1.1.1.1';
+    &save_swanctl_tunnel($fix);
+    &uncache();
+    &is(&tunnel('sitea')->{'local'}->{'addrs'}, '1.1.1.1', "restored");
+}
+
+print "\n== the tunnel type follows the radio, not a stray address pool ==\n";
+# kind is never stored -- it is recomputed on read from remote_addrs and pools
+# (swanctl-backend.pl:276). A pool left in a site-to-site config silently reclassified the
+# tunnel as road-warrior, contradicting the radio the user had just set.
+{
+    my $t = &tunnel('sitea');
+    %in = &post_for($t, 0);
+    &is($in{'kind'}, 'site', "the tunnel is site-to-site");
+    $in{'pools'} = 'clientpool';        # as if left over from experimenting
+    my $err = &run_cgi("save_tunnel.cgi");
+    &ok(!defined($err), "save succeeds".(defined($err) ? " -- $err" : ""));
+
+    my $after = &tunnel('sitea');
+    &is($after->{'kind'}, 'site', "it is STILL site-to-site, not flipped to road-warrior");
+    &is(scalar(@{$after->{'pools'} || []}), 0, "the pool was dropped, not written");
+
+    # ...but a road-warrior tunnel must still be able to have one.
+    %in = &post_for($t, 0);
+    $in{'kind'} = 'roadwarrior';
+    $in{'remote_addrs'} = '';           # what a road-warrior connection actually looks like
+    $in{'pools'} = 'clientpool';
+    $err = &run_cgi("save_tunnel.cgi");
+    &ok(!defined($err), "road-warrior save succeeds".(defined($err) ? " -- $err" : ""));
+    my $rw = &tunnel('sitea');
+    &is($rw->{'kind'}, 'roadwarrior', "and it reads back as road-warrior");
+    &is($rw->{'pools'}->[0], 'clientpool', "with its pool kept");
+
+    # put it back for the tests that follow
+    %in = &post_for($rw, 0);
+    $in{'kind'} = 'site'; $in{'remote_addrs'} = '2.2.2.2'; $in{'pools'} = '';
+    &run_cgi("save_tunnel.cgi");
+    &is(&tunnel('sitea')->{'kind'}, 'site', "restored to site-to-site");
+}
+
 print "\n== save an EXISTING tunnel, submitting exactly what a browser would ==\n";
 # ---------------------------------------------------------------------------
 # THE REGRESSION TEST. The Name box is disabled, so no name is submitted; save_tunnel.cgi

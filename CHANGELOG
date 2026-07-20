@@ -1,3 +1,17 @@
+---- Changes since 1.7 ----
+Tunnels no longer written with %defaultroute on the swanctl backend. That is ipsec.conf
+syntax; swanctl.conf does not accept it, so charon took it for a DNS name, logged "resolving
+'%defaultroute' failed", could not then determine a source address and assumed it was behind
+NAT -- which can apply UDP encapsulation that does not belong. New tunnels default to %any,
+and a connection already carrying the old value is repaired the next time it is saved.
+Choosing "site to site" now actually produces a site-to-site tunnel. The type is not stored,
+it is worked out on read from the remote address and the address pools, so a pool left in the
+configuration silently reclassified the tunnel as road-warrior and contradicted the setting
+just chosen. An address pool is now dropped on a site-to-site tunnel, where it means nothing.
+The tunnel type and address fields explain what they follow from, and the address hint no
+longer offers %defaultroute on a backend that cannot use it.
+Fixed a read-only user being shown an editable tunnel-type radio.
+
 ---- Changes since 1.6 ----
 Repackaged. No functional changes since 1.6 -- a version bump so the package carries a
 distinct filename and Webmin offers it as an upgrade over an installed 1.6.

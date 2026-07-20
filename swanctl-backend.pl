@@ -381,8 +381,8 @@ sub canonical_to_swanctl
 my ($t) = @_;
 my @rv;
 push(@rv, [ [ 'version' ], $t->{'version'} ? $t->{'version'} : undef ]);
-push(@rv, [ [ 'local_addrs' ], $t->{'local'}->{'addrs'} ]);
-push(@rv, [ [ 'remote_addrs' ], $t->{'remote'}->{'addrs'} ]);
+push(@rv, [ [ 'local_addrs' ], &sw_addrs($t->{'local'}->{'addrs'}) ]);
+push(@rv, [ [ 'remote_addrs' ], &sw_addrs($t->{'remote'}->{'addrs'}) ]);
 push(@rv, [ [ 'proposals' ], @{$t->{'proposals'}||[]}
 	      ? join(",", @{$t->{'proposals'}}).($t->{'ike_strict'} ? "" : ",default")
 	      : undef ]);
@@ -572,6 +572,24 @@ foreach my $e (@$new) {
 	$changed++;
 	}
 return $changed ? 1 : 0;
+}
+
+# sw_addrs(addr)
+# An endpoint address as swanctl spells it.
+#
+# %defaultroute is ipsec.conf syntax and swanctl.conf(5) does not list it: local_addrs takes
+# addresses, DNS names, subnets or ranges, and defaults to %any. Given %defaultroute charon
+# tries to RESOLVE it, logs "Name or service not known", then cannot determine a source
+# address and assumes it is behind NAT -- which is not cosmetic, since it can then apply UDP
+# encapsulation that does not belong.
+#
+# Same value, different spelling per backend, exactly like a pre-shared key being spelled
+# 'ike' on disk (see %swanctl_sec_types). Translating on write also repairs connections
+# already carrying the bad value: they come right the next time they are saved.
+sub sw_addrs
+{
+my ($a) = @_;
+return defined($a) && $a =~ /^%defaultroute$/i ? '%any' : $a;
 }
 
 # sw_orphan_children(&conn, &tunnel)

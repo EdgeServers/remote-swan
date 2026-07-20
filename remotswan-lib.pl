@@ -86,7 +86,10 @@ return { 'name' => '',
 	 'backend' => $backend,
 	 'kind' => 'site',
 	 'version' => 2,
-	 'local'  => { 'addrs' => '%defaultroute',
+	 # %defaultroute is ipsec.conf syntax and swanctl.conf(5) does not accept it: charon
+	 # takes it for a DNS name, fails to resolve it, and then cannot work out a source
+	 # address. %any is swanctl's own default and means the same thing here.
+	 'local'  => { 'addrs' => $backend eq 'swanctl' ? '%any' : '%defaultroute',
 		       'auths' => [ { 'auth' => 'psk', 'certs' => [], 'cacerts' => [] } ] },
 	 'remote' => { 'addrs' => '',
 		       'auths' => [ { 'auth' => 'psk', 'certs' => [], 'cacerts' => [] } ] },

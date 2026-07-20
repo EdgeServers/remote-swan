@@ -75,7 +75,8 @@ print &ui_table_row(&hl('edit_kind'),
 	&ui_radio("kind", &fv('kind', $t->{'kind'}),
 		  [ [ 'site', $text{'kind_site'}." - ".$text{'edit_kindsite'} ],
 		    [ 'roadwarrior', $text{'kind_roadwarrior'}." - ".
-				     $text{'edit_kindrw'} ] ], 0, $ro));
+				     $text{'edit_kindrw'} ] ], $ro).
+	"<br>".$text{'edit_kindhint'});
 
 print &ui_table_row(&hl('edit_version'),
 	&ui_select("version", &fv('version', $t->{'version'}),
@@ -112,7 +113,11 @@ foreach my $side ('local', 'remote') {
 
 	print &ui_table_row(&hl('edit_addr'),
 		&ui_textbox($side."_addrs", &fv($side."_addrs", $s->{'addrs'}), 40, $ro).
-		" ".$text{'edit_addrhint'}.&inherited_note($t, $p));
+		# %defaultroute is legal only on the ipsec.conf backend, so only offer it there
+		# -- suggesting it on swanctl is how tunnels ended up unable to resolve it.
+		" ".($backend eq 'swanctl' ? $text{'edit_addrhint'}
+					   : $text{'edit_addrhintstroke'}).
+		&inherited_note($t, $p));
 
 	print &ui_table_row(&hl('edit_id'),
 		&ui_opt_textbox($side."_id", &fv_opt($side."_id", $a0->{'id'}),
@@ -143,11 +148,15 @@ foreach my $side ('local', 'remote') {
 		" ".$text{'edit_auth2hint'}.&inherited_note($t, $p.'auth2'));
 
 	if ($side eq 'remote') {
-		# Road-warrior only: the address pool clients are assigned from.
+		# Road-warrior only: the address pool clients are assigned from. Shown on a
+		# site-to-site tunnel too, but saying what will happen -- save_tunnel.cgi
+		# discards it, because a pool present in the config reclassifies the whole
+		# connection as road-warrior.
+		my $sitekind = &fv('kind', $t->{'kind'}) eq 'site';
 		print &ui_table_row(&hl('edit_pools'),
 			&ui_textbox("pools", &fv("pools", join(", ", @{$t->{'pools'} || []})),
 				    40, $ro).
-			" ".$text{'edit_poolshint'});
+			" ".($sitekind ? $text{'edit_poolssite'} : $text{'edit_poolshint'}));
 		}
 	else {
 		print &ui_table_row(&hl('edit_sourceip'),

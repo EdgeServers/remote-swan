@@ -213,7 +213,12 @@ foreach my $side ('local', 'remote') {
 	$t->{$side}->{'auths'} = \@auths;
 	}
 $t->{'local'}->{'sourceip'} = $in{'local_sourceip_def'} ? undef : $in{'local_sourceip'};
-$t->{'pools'} = [ &split_list($in{'pools'}) ];
+# An address pool hands virtual IPs to incoming clients, which is a road-warrior thing. On
+# a site-to-site link it means nothing -- and it is not merely redundant: the backends
+# CLASSIFY a connection with a pool as road-warrior (swanctl-backend.pl:276), so a stray
+# pool makes the tunnel read back as road-warrior and silently contradict the kind the user
+# just chose. Dropping it here is what makes that radio actually decide the outcome.
+$t->{'pools'} = $in{'kind'} eq 'site' ? [ ] : [ &split_list($in{'pools'}) ];
 
 # Crypto
 $t->{'proposals'} = [ &split_list($in{'proposals'}) ];
