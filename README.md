@@ -107,8 +107,7 @@ help (the **?** by the page title → *Configuring a tunnel from a VPN request f
 3. A bare address in an encryption domain is a **/32**.
 4. *Main / Aggressive mode* does not exist in IKEv2 — ignore that row.
 
-**Diffie-Hellman group numbers:** 14 → `modp2048`, 19 → `ecp256`, 20 → `ecp384`,
-21 → `ecp521`.
+Every algorithm name is in *Cipher suite reference* below.
 
 ### More than one network pair
 
@@ -117,6 +116,101 @@ especially) create a **separate Phase 2 per network**, and expect the same from 
 tunnel establishes but only one of several networks passes traffic, add the other pairs as
 their own Phase 2 blocks. Only the swanctl backend supports this; ipsec.conf is one pair
 per connection.
+
+---
+
+## Cipher suite reference
+
+A form gives you algorithms in vendor spelling — *AES-256*, *SHA-512*, *DH Group 21*.
+StrongSwan wants one hyphenated string. Getting one component wrong fails the whole
+negotiation, and the only symptom is `NO_PROPOSAL_CHOSEN`, so look everything up rather
+than guessing.
+
+```
+Phase 1   aes256-sha512-ecp521      encryption - hashing - DH group
+Phase 2   aes256-sha512             encryption - authentication   (no group = No PFS)
+```
+
+Order is fixed. Multiple proposals are comma separated, and the peer picks one.
+
+### Phase 1 — **Phase 1 (IKE)** → *IKE proposals*
+
+**Encryption Algorithm**
+
+| Form says | Use |
+|---|---|
+| DES | `des` — **broken, never use** |
+| 3DES | `3des` — obsolete, only for old equipment |
+| AES-128 / AES-192 / AES-256 | `aes128` / `aes192` / `aes256` |
+| AES-128-GCM / AES-256-GCM | `aes128gcm16` / `aes256gcm16` |
+| ChaCha20-Poly1305 | `chacha20poly1305` |
+| Camellia-128 / -256 | `camellia128` / `camellia256` |
+
+**Hashing Algorithm** (the form may call it Authentication or Integrity)
+
+| Form says | Use |
+|---|---|
+| MD5 | `md5` — **broken, never use** |
+| SHA-1 | `sha1` — deprecated |
+| SHA-256 / SHA-384 / SHA-512 | `sha256` / `sha384` / `sha512` |
+| AES-XCBC | `aesxcbc` |
+
+**Diffie-Hellman Group** — forms give the number, so look up by number
+
+| Group | Use | Group | Use |
+|---|---|---|---|
+| 1 | `modp768` — **broken** | 19 | `ecp256` |
+| 2 | `modp1024` — weak | 20 | `ecp384` |
+| 5 | `modp1536` — weak | 21 | `ecp521` |
+| 14 | `modp2048` | 24 | `modp2048s256` |
+| 15 | `modp3072` | 25 | `ecp192` |
+| 16 | `modp4096` | 26 | `ecp224` |
+| 17 | `modp6144` | 27 – 30 | `bp224` / `bp256` / `bp384` / `bp512` |
+| 18 | `modp8192` | 31 / 32 | `curve25519` / `curve448` |
+
+### Phase 2 — **Phase 2 (IPsec)** → *ESP proposals*
+
+Same encryption and authentication keywords as above. Two rules decide the rest:
+
+- **PFS is the DH group's presence, not a checkbox.** Append a group to turn it on, leave it
+  out for *No PFS*. Group numbers translate exactly as in Phase 1.
+- **An AEAD cipher takes no separate authentication algorithm.** `aes256gcm16` is a complete
+  proposal; `aes256gcm16-sha256` is wrong. GCM already authenticates.
+
+### Encapsulation
+
+One of the more confusing form rows, because it can mean any of four things — and they land
+in four different places:
+
+| Form says | Means | Where it goes |
+|---|---|---|
+| Encapsulation: **ESP** | encrypts the payload | **Nowhere** — StrongSwan uses ESP unless told otherwise |
+| Encapsulation: **AH** | authenticates only, no encryption | **Not supported** — see *Known limitations* |
+| Mode: **Tunnel** / **Transport** | whether an inner IP header is added | **Phase 2 (IPsec)** → *Mode* |
+| **NAT-T** / NAT traversal | wraps ESP in UDP to cross NAT | **Advanced** → *Force UDP encapsulation* — leave on **Default**, which auto-detects |
+
+### Worked example
+
+A form reading *AES-256 / SHA-512 / DH Group 21*, and *AES-256 / SHA-512 / No PFS*:
+
+```
+Phase 1 (IKE)     IKE proposals    aes256-sha512-ecp521
+Phase 2 (IPsec)   ESP proposals    aes256-sha512
+```
+
+Confirm it negotiated by comparing charon's two lines — they must be identical:
+
+```
+received proposals:   IKE:AES_CBC_256/HMAC_SHA2_512_256/PRF_HMAC_SHA2_512/ECP_521
+configured proposals: IKE:AES_CBC_256/HMAC_SHA2_512_256/PRF_HMAC_SHA2_512/ECP_521
+```
+
+Note charon echoes back its own internal names — `sha512` appears as `HMAC_SHA2_512_256`
+for integrity and `PRF_HMAC_SHA2_512` for the pseudo-random function, and `ecp521` as
+`ECP_521`. That is the same proposal, not a mismatch.
+
+The full worked example, with the traps, is in the built-in help (the **?** by the page
+title → *Configuring a tunnel from a VPN request form*).
 
 ---
 
@@ -327,6 +421,8 @@ the repo.
 
 - The editor manages **two** authentication rounds per side (matching ipsec.conf's
   `leftauth`/`leftauth2`); swanctl allows more, which need the raw editor.
+- **AH is not supported.** The editor writes `esp_proposals` only, so a peer that insists on
+  AH rather than ESP needs the raw editor. ESP is what essentially every modern peer uses.
 - Road-warrior EAP-RADIUS setups beyond the basics, and XAuth, are best checked by hand
   after saving.
 - Converting ipsec.conf → swanctl (**Convert to swanctl**) is deliberately conservative:
