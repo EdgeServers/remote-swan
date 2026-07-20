@@ -1,3 +1,7 @@
+---- Changes since 1.4 ----
+Repackaged. No functional changes since 1.4 -- this is a version bump so the package carries
+a distinct filename and Webmin offers it as an upgrade over an installed 1.4.
+
 ---- Changes since 1.3 ----
 Fixed saving an existing tunnel, which failed with "the tunnel name must start with a letter
 or digit". The name box is deliberately disabled once a tunnel exists -- the name is fixed at

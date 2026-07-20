@@ -1,15 +1,15 @@
 # remotSwan — deployable Webmin module
 
-`remotswan-1.4.wbm.gz` is the installable Webmin module package.
+`remotswan-1.5.wbm.gz` is the installable Webmin module package.
 
 ## Install
 
 Webmin UI: **Webmin Configuration → Webmin Modules → Install Module → From uploaded file**,
-upload `remotswan-1.4.wbm.gz`.
+upload `remotswan-1.5.wbm.gz`.
 
 Command line:
 ```
-/usr/share/webmin/install-module.pl --acl root remotswan-1.4.wbm.gz
+/usr/share/webmin/install-module.pl --acl root remotswan-1.5.wbm.gz
 ```
 
 Then open **Networking → remotSwan IPsec VPN**.
