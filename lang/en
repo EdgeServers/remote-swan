@@ -536,6 +536,7 @@ psk_enoid=Cannot set a pre-shared key: this tunnel has no usable identity (a fix
 edit_hpsk=Pre-shared key
 edit_psk=Pre-shared key
 edit_psk_help=The shared secret both peers authenticate with. Paste the key your provider gave you. It is stored as a secret keyed to this tunnel's identities; leave blank to keep the current one unchanged.
+edit_pskedit=Change the pre-shared key (the field stays locked until you tick this)
 edit_pskgen=Generate a random key instead
 edit_pskhave=A pre-shared key is already set for this tunnel - leave blank to keep it.
 edit_psknone=No pre-shared key is set yet - paste the one from your provider.

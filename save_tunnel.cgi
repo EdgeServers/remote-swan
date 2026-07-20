@@ -271,9 +271,16 @@ else {
 # field is gated the same way in the editor, but re-check here so a forged POST cannot
 # write key material without it. secrets < 2 => the field is ignored entirely.
 # A checked "generate" box wins over any typed value; a blank field leaves the key alone.
+#
+# Replacing an EXISTING key additionally needs the "change this key" box. The editor locks
+# the field until it is ticked, but that lock is browser-side; this is the one that counts,
+# so a forged POST -- or a browser that ignores readonly -- cannot overwrite a working
+# tunnel's key. The condition mirrors the editor's exactly: locked only when a key is
+# already there to protect.
 if ($access{'secrets'} == 2) {
 	my $psk = $in{'psk_gen'} ? &generate_psk() : $in{'psk'};
-	&set_tunnel_psk($t, $psk) if (defined($psk) && $psk ne '');
+	my $locked = &find_tunnel_psk([ &tunnel_identities($t) ]) && !$in{'psk_edit'};
+	&set_tunnel_psk($t, $psk) if (defined($psk) && $psk ne '' && !$locked);
 	}
 
 &webmin_log($new ? "create" : "modify", "tunnel", $t->{'name'}, \%in);

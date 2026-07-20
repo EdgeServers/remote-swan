@@ -1,3 +1,10 @@
+---- Changes since 1.8 ----
+An existing pre-shared key is now locked in the tunnel editor. The field renders read-only
+and greyed until "Change the pre-shared key" is ticked, so a working tunnel's key cannot be
+replaced by brushing past the field. The lock is enforced in save_tunnel.cgi as well as in
+the browser, so a forged post cannot overwrite a key either. A tunnel with no key yet is
+unaffected - there is nothing to protect.
+
 ---- Changes since 1.7 ----
 Tunnels no longer written with %defaultroute on the swanctl backend. That is ipsec.conf
 syntax; swanctl.conf does not accept it, so charon took it for a DNS name, logged "resolving

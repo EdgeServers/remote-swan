@@ -195,16 +195,29 @@ if ($uses_psk) {
 	print &ui_table_start($text{'edit_hpsk'}, undef, 2);
 	if ($access{'secrets'} == 2) {
 		my $have = !$new && &find_tunnel_psk([ &tunnel_identities($t) ]);
+		# When a key is already set, the field starts locked and a checkbox unlocks it.
+		# A working tunnel's key is not something to overwrite by brushing past the
+		# field, and the box makes replacing it a decision rather than an accident.
+		# There is nothing to protect when no key exists yet, so it stays open.
+		my $lock = $have && !($repost && $in{'psk_edit'}) ? 1 : 0;
+		# READONLY, not disabled. A disabled input is not submitted at all, which is
+		# exactly how "saving an existing tunnel" was broken for every release up to
+		# 1.4 -- see save_tunnel.cgi's name handling. Readonly still posts.
+		#
 		# A typed key is carried back across an "add pair" round-trip. That echoes it
 		# into the response HTML, which the POST already carried over the same
 		# connection -- and losing it silently is the worse failure, since the save
 		# path ignores an empty psk and would quietly leave the old key in place.
 		print &ui_table_row(&hl('edit_psk'),
 			&ui_password("psk", $repost ? $in{'psk'} : undef, 40, 0, 200,
-				     "autocomplete=off").
+				     "autocomplete=off".($lock ? " readonly" : "")).
+			($have ? "<br>".&ui_checkbox("psk_edit", 1, $text{'edit_pskedit'},
+						     $repost && $in{'psk_edit'} ? 1 : 0)
+			       : "").
 			"<br>".&ui_checkbox("psk_gen", 1, $text{'edit_pskgen'},
 					    $repost && $in{'psk_gen'} ? 1 : 0).
-			"<br><i>".($have ? $text{'edit_pskhave'} : $text{'edit_psknone'})."</i>");
+			"<br><i>".($have ? $text{'edit_pskhave'} : $text{'edit_psknone'})."</i>".
+			($have ? &psk_lock_script() : ""));
 		}
 	else {
 		# View-only or no secrets access: explain where the key lives instead of
@@ -475,6 +488,39 @@ sub fv
 {
 my ($name, $saved) = @_;
 return (!$repost || !defined($in{$name})) ? $saved : $in{$name};
+}
+
+# psk_lock_script()
+# Unlocks the pre-shared key field when its "change this key" box is ticked.
+#
+# Elements are found by NAME, never by id: authentic-theme rewrites ids, appending a
+# per-call suffix (authentic.pl's ui_textarea/ui_submit do exactly that), so
+# getElementById is not dependable here. Names are what the form submits under and no theme
+# touches them.
+#
+# The lock is a convenience, not the control. save_tunnel.cgi re-checks psk_edit before
+# writing a key, so a forged POST or a browser that ignores readonly changes nothing --
+# which is also why disabling JavaScript costs the user only the grey-out, not the guard.
+sub psk_lock_script
+{
+return <<'EOF';
+<noscript><i>&nbsp;(enable JavaScript to unlock this field, or clear the key from Secrets and keys)</i></noscript>
+<script>
+(function() {
+var f = document.getElementsByName('psk_edit')[0];
+if (!f || !f.form) { return; }
+var sync = function() {
+	var p = f.form.elements['psk'];
+	if (!p) { return; }
+	p.readOnly = !f.checked;
+	p.style.background = f.checked ? '' : '#eee';
+	if (!f.checked) { p.value = ''; }
+	};
+f.onclick = sync;
+sync();
+})();
+</script>
+EOF
 }
 
 # drop_ts_block(&in, i, nkids)

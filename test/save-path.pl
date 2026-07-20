@@ -408,6 +408,47 @@ print "\n== the errors that SHOULD fire still do ==\n";
 }
 
 # ---------------------------------------------------------------------------
+print "\n== an existing pre-shared key is locked against accidental replacement ==\n";
+# The editor renders the key field readonly with a "change this key" box, unlocked by a few
+# lines of JavaScript. That lock is browser-side and therefore not a control at all -- the
+# one that counts is in save_tunnel.cgi, and this is what proves it holds.
+{
+    my $t = &tunnel('sitea');
+    %in = &post_for($t, 0);
+    $in{'psk'} = 'first-key-ever';
+    &run_cgi("save_tunnel.cgi");
+    &uncache();
+    my ($sec) = grep { $_->{'type'} eq 'psk' } &list_secrets_all();
+    &ok($sec, "a key can be set when none exists yet -- nothing to protect");
+    &is($sec->{'secret'}, 'first-key-ever', "...and it is the key that was typed");
+
+    # Now one exists. Typing over it without ticking the box must change nothing.
+    %in = &post_for(&tunnel('sitea'), 0);
+    $in{'psk'} = 'sneaky-overwrite';
+    &run_cgi("save_tunnel.cgi");
+    &uncache();
+    ($sec) = grep { $_->{'type'} eq 'psk' } &list_secrets_all();
+    &is($sec->{'secret'}, 'first-key-ever',
+        "a POST carrying a new key WITHOUT psk_edit leaves the old key alone");
+
+    # Generating must be gated the same way -- it replaces the key just as thoroughly.
+    %in = &post_for(&tunnel('sitea'), 0);
+    $in{'psk_gen'} = 1;
+    &run_cgi("save_tunnel.cgi");
+    &uncache();
+    ($sec) = grep { $_->{'type'} eq 'psk' } &list_secrets_all();
+    &is($sec->{'secret'}, 'first-key-ever', "...and neither does a forged psk_gen");
+
+    # With the box ticked it goes through.
+    %in = &post_for(&tunnel('sitea'), 0);
+    $in{'psk'} = 'deliberate-change';
+    $in{'psk_edit'} = 1;
+    &run_cgi("save_tunnel.cgi");
+    &uncache();
+    ($sec) = grep { $_->{'type'} eq 'psk' } &list_secrets_all();
+    &is($sec->{'secret'}, 'deliberate-change', "ticking psk_edit does replace the key");
+}
+
 print "\n== the version shown in the title comes from module.info ==\n";
 {
     # Read from the file rather than hardcoded, so the number on the page is by
