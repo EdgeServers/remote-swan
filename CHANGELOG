@@ -1,3 +1,10 @@
+---- Changes since 2.0 ----
+Live IPsec connections now shows how long each SA has been up, in a new "Up for" column -
+separately for the IKE SA (phase 1) and each child SA (phase 2), so a phase 2 that keeps
+rekeying under a stable phase 1 is visible at a glance. The daemon reported this all along
+and the module was discarding it. An SA whose age the daemon does not report shows a dash
+rather than a zero.
+
 ---- Changes since 1.9 ----
 Starting the daemon no longer reports a configuration error when there is none. charon tries
 a fixed list of plugins and logs every one its build does not include - a stock Debian or

@@ -1098,13 +1098,15 @@ return ( ) if ($?);
 my @rv;
 my $conn;
 my $lastchild;
+my $lastike;
 foreach my $l (split(/\r?\n/, $out)) {
 	# net-net: #1, ESTABLISHED, IKEv2, abc123_i def456_r
 	if ($l =~ /^(\S+):\s+#(\d+),\s+(\S+?),?\s+(.*)$/) {
 		$conn = $1;
 		$lastchild = undef;
-		push(@rv, { 'conn' => $1, 'uniqueid' => $2, 'state' => uc($3),
-			    'info' => $4, 'child' => 0 });
+		$lastike = { 'conn' => $1, 'uniqueid' => $2, 'state' => uc($3),
+			     'info' => $4, 'child' => 0 };
+		push(@rv, $lastike);
 		}
 	#   net-net: #1, reqid 1, INSTALLED, TUNNEL, ESP:AES_GCM_16-256
 	elsif ($l =~ /^\s+(\S+):\s+#(\d+),\s+reqid\s+\d+,\s+(\S+?),?\s+(.*)$/) {
@@ -1120,6 +1122,17 @@ foreach my $l (split(/\r?\n/, $out)) {
 	elsif ($lastchild && $l =~ /^\s+(in|out)\s+\S+,\s+(\d+)\s+bytes,\s+(\d+)\s+packets/) {
 		$lastchild->{'bytes_'.$1} = $2;
 		$lastchild->{'packets_'.$1} = $3;
+		}
+	# How long it has been up, on its own line under the SA it belongs to:
+	#     established 12s ago, rekeying in 13503s          (the IKE SA)
+	#       installed 12s ago, rekeying in 3357s           (a child SA)
+	# The two words are what tells them apart, so neither can be attributed to the
+	# wrong SA however they are indented.
+	elsif ($lastike && $l =~ /^\s+established\s+(.*?)\s+ago\b/) {
+		$lastike->{'age'} = &parse_ago($1);
+		}
+	elsif ($lastchild && $l =~ /^\s+installed\s+(.*?)\s+ago\b/) {
+		$lastchild->{'age'} = &parse_ago($1);
 		}
 	}
 return @rv;

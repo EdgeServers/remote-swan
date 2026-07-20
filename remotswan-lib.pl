@@ -76,6 +76,31 @@ my %info;
 return $module_version_cache = ($info{'version'} || '');
 }
 
+# parse_ago(text)
+# The "12s" of "established 12s ago", or the "5 minutes" of "ESTABLISHED 5 minutes ago",
+# as a number of seconds. undef if there is nothing to read.
+#
+# One parser for both backends on purpose: swanctl prints a bare unit-suffixed count while
+# `ipsec status` spells the units out, and the two are not worth two code paths. Anything
+# unrecognised yields undef rather than a wrong number -- an empty column is honest, a
+# fabricated uptime is not.
+sub parse_ago
+{
+my ($s) = @_;
+return undef if (!defined($s) || $s eq '');
+my $t = 0;
+my $seen = 0;
+while ($s =~ /(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|[smhd])\b/gi) {
+	my ($n, $u) = ($1, lc($2));
+	$seen++;
+	$t += $u =~ /^(s|sec)/  ? $n
+	    : $u =~ /^(m|min)/  ? $n * 60
+	    : $u =~ /^(h|hr)/   ? $n * 3600
+	    :                     $n * 86400;
+	}
+return $seen ? $t : undef;
+}
+
 # new_tunnel_defaults(backend)
 # The canonical tunnel a fresh "add tunnel" form starts from. Shared because both scripts
 # that render the editor need the same starting point -- see tunnel-form.pl.

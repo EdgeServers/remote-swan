@@ -223,10 +223,11 @@ foreach my $s (@sas) {
 		}
 	push(@rows, [ $name, $s->{'child'} ? $text{'sas_child'} : $text{'sas_ike'},
 		      &ui_text_color(&html_escape($s->{'state'}), $col),
-		      $tin, $tout ]);
+		      &fmt_age($s->{'age'}), $tin, $tout ]);
 	}
 push(@out, &ui_columns_table([ $text{'sas_hconn'}, $text{'sas_htype'},
-			       $text{'sas_hstate'}, $text{'live_htin'}, $text{'live_htout'} ],
+			       $text{'sas_hstate'}, $text{'sas_hage'},
+			       $text{'live_htin'}, $text{'live_htout'} ],
 			      100, \@rows, undef, 0, undef, $text{'sas_none'}));
 
 # --- one throughput chart per connection carrying traffic ---
@@ -285,6 +286,22 @@ return "<div style='max-height:260px;overflow:auto'><pre style='margin:0;font-si
        &html_escape($out)."</pre></div>".
        "<p style='font-size:11px;color:#888'>".
        &text('live_logfrom', "<tt>".&html_escape($file)."</tt>")."</p>";
+}
+
+# fmt_age(seconds) -- how long an SA has been up, at the precision that is useful.
+#
+# Two units, never more: for a tunnel that has been up eleven days, the seconds are noise.
+# A dash rather than "0s" when the daemon did not report an age, so an unknown uptime does
+# not read as one that just came up.
+sub fmt_age
+{
+my ($n) = @_;
+return "-" if (!defined($n));
+my $d = int($n / 86400); $n -= $d * 86400;
+my $h = int($n / 3600);  $n -= $h * 3600;
+my $m = int($n / 60);
+my $s = $n - $m * 60;
+return $d ? "${d}d ${h}h" : $h ? "${h}h ${m}m" : $m ? "${m}m ${s}s" : "${s}s";
 }
 
 # fmt_bytes(n) -- 0 B .. 1.2 GB

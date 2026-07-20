@@ -676,14 +676,18 @@ return ( ) if ($?);
 my @rv;
 foreach my $l (split(/\r?\n/, $out)) {
 	# e.g.  net-net[1]: ESTABLISHED 5 minutes ago, 1.2.3.4[moon]...5.6.7.8[sun]
+	# Unlike swanctl, ipsec status puts the age inline -- "ESTABLISHED 5 minutes ago" --
+	# so it comes out of the same text as the rest of the line.
 	if ($l =~ /^\s*(\S+)\[(\d+)\]:\s+(\S+)\s*(.*)$/) {
 		push(@rv, { 'conn' => $1, 'uniqueid' => $2,
-			    'state' => uc($3), 'info' => $4, 'child' => 0 });
+			    'state' => uc($3), 'info' => $4, 'child' => 0,
+			    'age' => $4 =~ /^(.*?)\s+ago\b/ ? &parse_ago($1) : undef });
 		}
 	# e.g.  net-net{1}: INSTALLED, TUNNEL, ...
 	elsif ($l =~ /^\s*(\S+)\{(\d+)\}:\s+(\S+),?\s*(.*)$/) {
 		push(@rv, { 'conn' => $1, 'uniqueid' => $2,
-			    'state' => uc($3), 'info' => $4, 'child' => 1 });
+			    'state' => uc($3), 'info' => $4, 'child' => 1,
+			    'age' => $4 =~ /^(.*?)\s+ago\b/ ? &parse_ago($1) : undef });
 		}
 	}
 return @rv;

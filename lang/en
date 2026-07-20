@@ -226,6 +226,7 @@ sas_none=The daemon is running, but no connections are currently established.
 sas_hconn=Connection
 sas_htype=Type
 sas_hstate=State
+sas_hage=Up for
 sas_hinfo=Details
 sas_ike=IKE SA
 sas_child=Child SA
