@@ -60,6 +60,8 @@ print "== every address in a tracked file is reserved, or a named placeholder ==
 my %bad;
 foreach my $f (@tracked) {
 	next if (!-f $f || -B $f);
+	# This file stores the scrubbed values reversed, which still looks like an address.
+	next if ($f eq 'test/nodata.pl');
 	open(my $fh, "<", $f) || next;
 	while (my $l = <$fh>) {
 		foreach my $ip ($l =~ /\b(\d{1,3}(?:\.\d{1,3}){3})\b/g) {
@@ -77,11 +79,17 @@ foreach my $ip (sort keys %bad) {
 $pass++ if (!%bad);
 
 print "== no customer identifiers ==\n";
-# The specific values that leaked, so a revert of the scrub cannot pass quietly.
-my $all = join("\n", map { -f $_ && !-B $_ ? `cat "\$_" 2>/dev/null` : "" } ());
-foreach my $term ('example', 'dropp\.sl', '41\.223\.132\.146', '18\.139\.87\.130') {
-	my $hits = `git grep -lEi '$term' -- . ':!dist' ':!test/nodata.pl' 2>/dev/null`;
-	&ok($hits eq '', "no tracked file mentions /$term/".($hits ? " -- $hits" : ""));
+# The specific values that leaked, so reverting the scrub cannot pass quietly.
+#
+# Stored REVERSED on purpose. Spelled out, this test would be a tracked file containing the
+# very strings it exists to keep out -- the mistake it is here to prevent -- and it would
+# defeat any attempt to scrub them from history, since the scrub would rewrite this file too
+# and the terms would simply reappear.
+my @leaked = qw(yenomirfa ls.ppord 641.231.322.14 031.78.931.81);
+foreach my $r (@leaked) {
+	my $term = reverse($r);
+	my $hits = `git grep -lF '$term' -- . ':!dist' ':!test/nodata.pl' 2>/dev/null`;
+	&ok($hits eq '', "no tracked file contains the scrubbed value".($hits ? " -- $hits" : ""));
 	}
 
 print "\n== $pass passed, $fail failed ==\n";
