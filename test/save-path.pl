@@ -1,0 +1,296 @@
+#!/usr/bin/perl
+# test/save-path.pl -- render the editor, submit it the way a browser would, and RUN the
+# save CGI for real.
+#
+# Every other test in this directory is library-level: it calls &save_tunnel() or
+# &save_pool() directly with a hand-built hash. That leaves the save CGIs themselves --
+# where all the form parsing, validation and defaulting lives -- completely uncovered, and
+# it is where the bugs have actually been:
+#
+#   * "saving an existing tunnel is impossible". The editor renders the Name box disabled
+#     (the name is fixed at creation), browsers do not submit disabled inputs, and
+#     save_tunnel.cgi read $in{'name'} anyway -- so every edit-and-save died with
+#     save_ename. It was broken from the first commit and no test could see it, because no
+#     test ever built %in from what the form would REALLY submit.
+#   * The identical bug in save_pool.cgi.
+#
+# So this test closes the loop: render the form, ask browser_post() what a browser would
+# send for exactly that render (disabled fields omitted, unchecked boxes omitted), and feed
+# that to the CGI. The renderer and the save path are checked against each other rather
+# than each against a hand-written fixture that agrees with neither.
+#
+# The CGIs are run for real -- only their I/O edges are stubbed. NOTE: the delete and
+# addkid branches both call exit() and would end this process, so they are not driven
+# through here.
+use lib "/home/desktop/projects/remotSwan/test/lib";
+use WebminCore;
+our (%config, %text, %access, %in, %FIELD);
+chdir("/home/desktop/projects/remotSwan");
+&read_file("./config-debian-linux", \%config);
+&read_file("./lang/en", \%text);
+$config{'backend'} = 'swanctl';
+my $fx = "/tmp/rswan-save"; system("rm", "-rf", $fx); mkdir($fx); mkdir("$fx/conf.d");
+$config{'swanctl_dir'} = $fx;
+$config{'swanctl_conf'} = "$fx/swanctl.conf";
+$config{'swanctl_addfile'} = "$fx/conf.d/remotswan.conf";
+# Reading starts at swanctl_conf and follows include directives, so the addfile is only
+# visible if something includes it -- exactly as a real /etc/swanctl/swanctl.conf does.
+open(my $sc, ">", "$fx/swanctl.conf") or die "seed: $!";
+print $sc "include conf.d/*.conf\n";
+close($sc);
+
+my ($pass, $fail) = (0, 0);
+sub ok { my $m = pop; my $c = @_ ? $_[0] : 0;
+         if ($c) { $pass++ } else { $fail++; print "  FAIL: $m\n" }
+         return $c; }
+sub is { my ($got, $want, $m) = @_;
+         &ok(defined($got) && $got eq $want,
+             "$m: got '".(defined($got) ? $got : 'undef')."' want '$want'"); }
+
+# ---------------------------------------------------------------------------
+# The CGI's I/O edges. Everything else in the CGI runs for real.
+# ---------------------------------------------------------------------------
+our $REDIRECTED;
+{
+  no strict 'refs'; no warnings 'redefine';
+  *{"main::ReadParse"}     = sub { };              # %in is pre-populated
+  *{"main::error_setup"}   = sub { };
+  *{"main::redirect"}      = sub { $REDIRECTED = $_[0]; };
+  *{"main::webmin_log"}    = sub { };
+  *{"main::check_writable"}= sub { };
+  *{"main::apply_config"}  = sub { undef };
+  *{"main::is_running"}    = sub { 0 };
+  *{"main::generate_psk"}  = sub { "generated-key" };
+}
+
+# The ui_* stubs and browser_post(), shared with test/form-render.pl.
+do "./test/lib/formstubs.pl"; die $@ if $@;
+
+do './remotswan-lib.pl'; die $@ if $@;
+do './swanctl-backend.pl'; die $@ if $@;
+require './tunnel-form.pl';
+
+# AFTER the library: remotswan-lib.pl assigns %access = &get_module_acl() as it loads, so
+# granting rights before this point silently wipes them.
+$access{$_} = 2 foreach (qw(tunnels pools secrets apply up raw sysinfo logs));
+
+# tunnels() / pool() -- read back from disk.
+# The file-lines cache has to be dropped first or a read after a write returns the stale
+# copy, exactly as test/children.pl does around save_swanctl_tunnel().
+sub uncache { delete $WebminCore::FLC{$_} foreach (keys %WebminCore::FLC); }
+sub tunnel  { my ($n) = @_; &uncache();
+              my ($t) = grep { $_->{'name'} eq $n } &list_swanctl_tunnels(); return $t; }
+sub pool    { my ($n) = @_; &uncache(); return &get_pool($n); }
+
+# run_cgi(file) -- execute a save CGI against the current %in.
+# Returns the error message it died with, or undef if it completed.
+sub run_cgi
+{
+my ($cgi) = @_;
+$REDIRECTED = undef;
+my $out = "";
+open(my $old, ">&", \*STDOUT); close(STDOUT); open(STDOUT, ">", \$out);
+my $ok = eval { do "./$cgi"; die $@ if $@; 1 };
+my $err = $@;
+close(STDOUT); open(STDOUT, ">&", $old); close($old);
+return $ok ? undef : ($err =~ s/\n$//r);
+}
+
+# post_for(&tunnel, new?) -- render the editor for this tunnel and return the %in a browser
+# would submit when the user clicks Save without touching anything.
+sub post_for
+{
+my ($t, $new) = @_;
+%FIELD = ();
+%in = ();
+my $junk = "";
+open(my $old, ">&", \*STDOUT); close(STDOUT); open(STDOUT, ">", \$junk);
+eval { &show_tunnel_form($t, $new, 'swanctl', 0) };
+my $err = $@;
+close(STDOUT); open(STDOUT, ">&", $old); close($old);
+die $err if $err;
+return &browser_post();
+}
+
+# ---------------------------------------------------------------------------
+print "== create a tunnel through save_tunnel.cgi ==\n";
+# ---------------------------------------------------------------------------
+{
+    %in = ('new' => 1, 'old' => '', 'name' => 'sitea',
+           'kind' => 'site', 'version' => 2,
+           'local_addrs' => '1.1.1.1', 'remote_addrs' => '2.2.2.2',
+           'local_auth' => 'psk', 'remote_auth' => 'psk',
+           'local_id_def' => 1, 'remote_id_def' => 1, 'local_sourceip_def' => 1,
+           'proposals' => '', 'ike_strict' => 1, 'pools' => '',
+           'dpd_delay_def' => 1, 'rekey_time_def' => 1, 'life_time_def' => 1,
+           'mobike' => '', 'encap' => '',
+           'nkids' => 1,
+           'ts_0_local' => '10.0.0.0/24', 'ts_0_remote' => '10.9.0.0/24',
+           'ts_0_mode' => 'tunnel', 'ts_0_strict' => 1, 'ts_0_start' => 'start',
+           'ts_0_esp' => '', 'ts_0_dpd' => '',
+           'ts_0_rekey_def' => 1, 'ts_0_life_def' => 1, 'ts_0_name_def' => 1);
+    my $err = &run_cgi("save_tunnel.cgi");
+    &ok(!defined($err), "creating a tunnel succeeds".(defined($err) ? " -- $err" : ""));
+
+    my $t = &tunnel('sitea');
+    &ok($t, "the tunnel is on disk");
+    &is($t->{'children'}->[0]->{'local_ts'}->[0], '10.0.0.0/24', "its selectors were written");
+    &is($t->{'children'}->[0]->{'name'}, 'sitea', "its child took the tunnel's name");
+}
+
+# ---------------------------------------------------------------------------
+print "\n== save an EXISTING tunnel, submitting exactly what a browser would ==\n";
+# ---------------------------------------------------------------------------
+# THE REGRESSION TEST. The Name box is disabled, so no name is submitted; save_tunnel.cgi
+# has to take it from the hidden 'old' field. Before the fix this died with save_ename.
+{
+    my $t = &tunnel('sitea');
+    &ok($t, "the tunnel to edit exists");
+    %in = &post_for($t, 0);
+
+    &ok(!exists($in{'name'}), "the browser submits no name (the box is disabled)");
+    &is($in{'old'}, 'sitea', "only the hidden 'old' field carries it");
+
+    my $err = &run_cgi("save_tunnel.cgi");
+    &ok(!defined($err), "saving an existing tunnel succeeds".(defined($err) ? " -- $err" : ""));
+    &ok(defined($REDIRECTED), "...and it redirected rather than erroring");
+
+    my $after = &tunnel('sitea');
+    &ok($after, "the tunnel still exists under its own name");
+    &is(scalar(@{$after->{'children'}}), 1, "its child survived");
+    &is($after->{'children'}->[0]->{'name'}, 'sitea',
+        "the child kept its name -- not '' or '-2' from an empty tunnel name");
+    &is($after->{'children'}->[0]->{'local_ts'}->[0], '10.0.0.0/24', "selectors intact");
+    &is($after->{'local'}->{'addrs'}, '1.1.1.1', "endpoints intact");
+    &is(scalar(@{$after->{'local'}->{'auths'}}), 1, "auth rounds intact");
+}
+
+# ---------------------------------------------------------------------------
+print "\n== a round-trip must not mutate what it did not touch ==\n";
+# ---------------------------------------------------------------------------
+{
+    my $before = &read_file_contents($config{'swanctl_addfile'});
+    my $t = &tunnel('sitea');
+    %in = &post_for($t, 0);
+    my $err = &run_cgi("save_tunnel.cgi");
+    &ok(!defined($err), "second save succeeds".(defined($err) ? " -- $err" : ""));
+    my $after = &read_file_contents($config{'swanctl_addfile'});
+    &is($after, $before, "saving an unchanged form leaves the file byte-identical");
+}
+
+# ---------------------------------------------------------------------------
+print "\n== editing a field actually changes it ==\n";
+# ---------------------------------------------------------------------------
+{
+    my $t = &tunnel('sitea');
+    %in = &post_for($t, 0);
+    $in{'ts_0_remote'} = '10.99.0.0/24';
+    my $err = &run_cgi("save_tunnel.cgi");
+    &ok(!defined($err), "save succeeds".(defined($err) ? " -- $err" : ""));
+    my $after = &tunnel('sitea');
+    &is($after->{'children'}->[0]->{'remote_ts'}->[0], '10.99.0.0/24', "the edit landed");
+    &is($after->{'name'}, 'sitea', "and the name is still right");
+}
+
+# ---------------------------------------------------------------------------
+print "\n== adding a second pair through the form ==\n";
+# ---------------------------------------------------------------------------
+{
+    my $t = &tunnel('sitea');
+    %in = &post_for($t, 0);
+    # What the form looks like after one click of "add another traffic selector pair":
+    # one more block, filled in by the user.
+    $in{'nkids'} = 2;
+    $in{'ts_1_local'} = '172.16.0.0/24';
+    $in{'ts_1_remote'} = '172.17.0.0/24';
+    $in{'ts_1_mode'} = 'tunnel';
+    $in{'ts_1_strict'} = 1;
+    $in{'ts_1_start'} = 'start';
+    $in{'ts_1_esp'} = '';
+    $in{'ts_1_dpd'} = '';
+    $in{'ts_1_rekey_def'} = 1;
+    $in{'ts_1_life_def'} = 1;
+    $in{'ts_1_name_def'} = 1;
+    my $err = &run_cgi("save_tunnel.cgi");
+    &ok(!defined($err), "save succeeds".(defined($err) ? " -- $err" : ""));
+
+    my $after = &tunnel('sitea');
+    &is(scalar(@{$after->{'children'}}), 2, "the tunnel now has two pairs");
+    &is($after->{'children'}->[0]->{'name'}, 'sitea', "first child keeps the plain name");
+    &is($after->{'children'}->[1]->{'name'}, 'sitea-2',
+        "second child is auto-named from the tunnel, not from an empty string");
+    &is($after->{'children'}->[1]->{'local_ts'}->[0], '172.16.0.0/24', "its selectors landed");
+    &is($after->{'children'}->[0]->{'local_ts'}->[0], '10.0.0.0/24', "the first is untouched");
+}
+
+# ---------------------------------------------------------------------------
+print "\n== blank blocks are still discarded ==\n";
+# ---------------------------------------------------------------------------
+{
+    my $t = &tunnel('sitea');
+    %in = &post_for($t, 0);
+    # Five clicks of the button, nothing typed into any of them.
+    $in{'nkids'} = 7;
+    my $err = &run_cgi("save_tunnel.cgi");
+    &ok(!defined($err), "save succeeds".(defined($err) ? " -- $err" : ""));
+    my $after = &tunnel('sitea');
+    &is(scalar(@{$after->{'children'}}), 2, "the empty blocks added nothing");
+}
+
+# ---------------------------------------------------------------------------
+print "\n== the errors that SHOULD fire still do ==\n";
+# ---------------------------------------------------------------------------
+{
+    my $t = &tunnel('sitea');
+
+    %in = &post_for($t, 0);
+    $in{'ts_0_local'} = ''; $in{'ts_0_remote'} = '';
+    $in{'ts_1_local'} = ''; $in{'ts_1_remote'} = '';
+    &is(&run_cgi("save_tunnel.cgi"), $text{'save_enots'},
+        "a tunnel with no selectors at all is refused");
+
+    %in = &post_for($t, 0);
+    $in{'ts_0_local'} = 'not-a-subnet';
+    &ok(defined(&run_cgi("save_tunnel.cgi")), "a bad subnet is refused");
+
+    # The name guard must still bite on the path that DOES carry a name.
+    %in = &post_for($t, 0);
+    $in{'new'} = 1; $in{'name'} = 'bad name; rm -rf /';
+    &is(&run_cgi("save_tunnel.cgi"), $text{'save_ename'},
+        "a new tunnel with a shell-metacharacter name is refused");
+
+    # And a forged POST cannot smuggle one in via 'old' either. It is refused before the
+    # name check even runs, because no such tunnel exists to load -- which is why the error
+    # is edit_egone rather than save_ename. Either way nothing reaches the shell.
+    %in = &post_for($t, 0);
+    $in{'old'} = 'bad name; rm -rf /';
+    &is(&run_cgi("save_tunnel.cgi"), $text{'edit_egone'},
+        "...and a forged 'old' is refused before it can name anything");
+}
+
+# ---------------------------------------------------------------------------
+print "\n== pools have the identical bug, so cover them the same way ==\n";
+# ---------------------------------------------------------------------------
+{
+    %in = ('new' => 1, 'old' => '', 'name' => 'clients',
+           'addrs' => '10.10.10.0/24');
+    my $err = &run_cgi("save_pool.cgi");
+    &ok(!defined($err), "creating a pool succeeds".(defined($err) ? " -- $err" : ""));
+    my $p = &pool('clients');
+    &ok($p, "the pool is on disk");
+
+    # Editing: edit_pool.cgi renders the name box disabled for every writer, so a browser
+    # submits no name. Before the fix this died with pool_ename.
+    %in = ('new' => '', 'old' => 'clients', 'addrs' => '10.10.20.0/24');
+    $err = &run_cgi("save_pool.cgi");
+    &ok(!defined($err), "saving an existing pool succeeds".(defined($err) ? " -- $err" : ""));
+    my $after = &pool('clients');
+    &ok($after, "the pool still exists under its own name");
+    &is($after->{'addrs'}, '10.10.20.0/24', "and the edit landed");
+
+    %in = ('new' => '', 'old' => 'bad name!');
+    &ok(defined(&run_cgi("save_pool.cgi")), "a forged 'old' is still refused");
+}
+
+print "\n== $pass passed, $fail failed ==\n";
+exit($fail ? 1 : 0);

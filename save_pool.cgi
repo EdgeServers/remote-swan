@@ -25,7 +25,10 @@ if ($in{'delete'}) {
 my $new = $in{'new'};
 my $p = $new ? { 'attrs' => { } } : (&get_pool($in{'old'}) || &error($text{'pool_egone'}));
 
-my $name = &valid_pool_name($in{'name'});
+# Only a new pool submits a name: the editor disables the box once the pool exists, and a
+# disabled input is not submitted. For an existing one it comes from the hidden 'old'
+# field. Validated either way -- the name is written straight into the config.
+my $name = &valid_pool_name($new ? $in{'name'} : $in{'old'});
 if ($new || $name ne $in{'old'}) {
 	&get_pool($name) && &error(&text('pool_eexists', &html_escape($name)));
 	}

@@ -69,14 +69,24 @@ else {
 	$t = &get_tunnel($in{'old'}) || &error($text{'edit_egone'});
 	}
 
-# Name. Also the command-injection guard: this value reaches `ipsec auto --up <name>` and
-# `swanctl --initiate --child <name>`. Constrain it at the door.
-$in{'name'} =~ /^[A-Za-z0-9][A-Za-z0-9_.\-]*$/ || &error($text{'save_ename'});
-$in{'name'} eq '%default' && &error($text{'save_edefault'});
-if ($new || $in{'name'} ne $in{'old'}) {
-	&get_tunnel($in{'name'}) && &error(&text('save_eexists', $in{'name'}));
+# Name.
+#
+# Only a NEW tunnel submits one. The editor renders the name box disabled once the tunnel
+# exists (the name is fixed at creation), and browsers do not submit disabled inputs -- so
+# for an existing tunnel $in{'name'} is empty and the name has to come from the hidden
+# 'old' field, which is where the editor puts it. save_secret.cgi:23 does the same thing
+# for its disabled-when-editing type select.
+#
+# Validated either way. This is also the command-injection guard: the value reaches
+# `ipsec auto --up <name>` and `swanctl --initiate --child <name>`, so constrain it at the
+# door regardless of which field it arrived in.
+my $name = $new ? $in{'name'} : $in{'old'};
+$name =~ /^[A-Za-z0-9][A-Za-z0-9_.\-]*$/ || &error($text{'save_ename'});
+$name eq '%default' && &error($text{'save_edefault'});
+if ($new || $name ne $in{'old'}) {
+	&get_tunnel($name) && &error(&text('save_eexists', $name));
 	}
-$t->{'name'} = $in{'name'};
+$t->{'name'} = $name;
 
 $in{'kind'} =~ /^(site|roadwarrior)$/ || &error($text{'save_ekind'});
 $t->{'kind'} = $in{'kind'};
@@ -139,8 +149,8 @@ for (my $i = 0; $i < $nkids; $i++) {
 		$ck->{'name'} = $nm;
 		}
 	else {
-		$ck->{'name'} = @children ? $in{'name'}."-".(scalar(@children) + 1)
-					  : $in{'name'};
+		$ck->{'name'} = @children ? $name."-".(scalar(@children) + 1)
+					  : $name;
 		}
 	push(@children, $ck);
 	}

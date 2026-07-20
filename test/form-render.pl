@@ -23,43 +23,9 @@ $config{'swanctl_conf'} = "$fx/swanctl.conf";
 $config{'swanctl_addfile'} = "$fx/conf.d/remotswan.conf";
 $access{$_} = 2 foreach (qw(tunnels secrets apply up raw sysinfo logs));
 
-# The ui_* layer, stubbed. Each returns something identifiable so the assertions below can
-# look for real structure rather than just "it did not die".
-{
-  no strict 'refs';
-  # (name => arity-insensitive renderer)
-  my %stub = (
-    ui_print_header => sub { $::OUT .= "[header]" },
-    ui_print_footer => sub { $::OUT .= "[footer]" },
-    ui_form_start   => sub { "[form action=$_[0]]" },
-    ui_form_end     => sub { "[/form]" },
-    ui_hidden       => sub { "[hidden $_[0]=$_[1]]" },
-    ui_tabs_start   => sub { "[tabs sel=$_[2]]" },
-    ui_tabs_end     => sub { "[/tabs]" },
-    ui_tabs_start_tab => sub { "[tab $_[1]]" },
-    ui_tabs_end_tab => sub { "[/tab]" },
-    ui_table_start  => sub { "[table $_[0]]" },
-    ui_table_end    => sub { "[/table]" },
-    ui_table_hr     => sub { "[hr]" },
-    ui_table_row    => sub { "[row $_[0] :: $_[1]]" },
-    ui_textbox      => sub { "[text $_[0]=$_[1]]" },
-    ui_password     => sub { "[pass $_[0]=$_[1]]" },
-    ui_textarea     => sub { "[area $_[0]]" },
-    ui_opt_textbox  => sub { "[opt $_[0]=".(defined($_[1]) ? $_[1] : "\0undef")."]" },
-    ui_select       => sub { "[sel $_[0]=".(defined($_[1]) ? $_[1] : "\0undef")."]" },
-    ui_radio        => sub { "[radio $_[0]=$_[1]]" },
-    ui_yesno_radio  => sub { "[yn $_[0]=".(defined($_[1]) ? $_[1] : "\0undef")."]" },
-    ui_checkbox     => sub { "[cb $_[0]=$_[1] sel=$_[3]]" },
-    ui_submit       => sub { "[submit $_[1]:$_[0]]" },
-    ui_link         => sub { "[link $_[0]]" },
-    ui_help         => sub { "[?]" },
-    ui_alert_box    => sub { "[alert $_[0]]" },
-    quote_escape    => sub { $_[0] },
-  );
-  *{"main::$_"} = $stub{$_} foreach (keys %stub);
-}
-# Printing goes to a buffer, so each render can be inspected.
-our $OUT = "";
+# The ui_* stubs and browser_post() live in their own file, shared with test/save-path.pl.
+do "./test/lib/formstubs.pl"; die $@ if $@;
+our %FIELD;
 
 do './remotswan-lib.pl'; die $@ if $@;
 do './swanctl-backend.pl'; die $@ if $@;
@@ -105,8 +71,44 @@ print "== a new tunnel renders ==\n";
     # undef is legitimate for a ui_opt_textbox -- it is what "use the default" means, and
     # for the dpd select, whose first option is ''. It is NOT legitimate for a radio pair:
     # there it selects neither button, posts nothing, and silently flips the setting.
-    my @bad = ($out =~ /\[((?:yn|radio|text|pass) [a-z0-9_]+)=\0undef\]/g);
+    my @bad = ($out =~ /\[((?:yn|radio) [a-z0-9_]+)=\0undef\]/g);
     &ok(!@bad, "no radio or textbox is handed undef (@bad)");
+}
+
+print "\n== an EXISTING tunnel: which fields would a browser actually submit ==\n";
+{
+    # The case that was never covered, and the one that was broken: editing a tunnel that
+    # already exists. The Name box is deliberately disabled (the name is fixed at creation),
+    # so it is NOT submitted -- and save_tunnel.cgi has to cope with that.
+    %in = ();
+    %FIELD = ();
+    my $t = &new_tunnel_defaults('swanctl');
+    $t->{'name'} = 'existing';
+    $t->{'children'}->[0]->{'local_ts'} = [ '10.0.0.0/24' ];
+    $t->{'children'}->[0]->{'remote_ts'} = [ '10.9.0.0/24' ];
+    $t->{'children'}->[0]->{'name'} = 'existing';
+    my $out = eval { &render($t, 0, 'swanctl', 0) };
+    &ok(!$@, "render did not die".($@ ? " -- $@" : ""));
+
+    &ok($FIELD{'name'}, "the name field was rendered");
+    &is($FIELD{'name'}->{'disabled'}, 1, "...and is disabled, because the name is fixed");
+    my %post = &browser_post();
+    &ok(!exists($post{'name'}),
+        "so a browser submits NO name at all -- not an empty one, absent");
+    &is($post{'old'}, 'existing',
+        "...and the hidden 'old' field is what carries the name instead");
+
+    # Everything a writer is meant to be able to change must actually reach the save page.
+    foreach my $f (qw(kind version local_addrs remote_addrs proposals ike_strict
+                      ts_0_local ts_0_remote ts_0_mode ts_0_strict)) {
+        &ok(exists($post{$f}), "an editable field is submitted: $f");
+        }
+
+    # And no OTHER field may be silently dropped by being disabled -- that is this whole
+    # bug class. Only 'name' has a reason to be.
+    my @dis = sort grep { $FIELD{$_}->{'disabled'} } keys %FIELD;
+    &ok(scalar(@dis) == 1 && $dis[0] eq 'name',
+        "name is the ONLY disabled field for a writer (disabled: @dis)");
 }
 
 print "\n== the add-pair round-trip ==\n";
@@ -148,7 +150,7 @@ print "\n== the add-pair round-trip ==\n";
     &ok($out =~ /\[sel ts_1_mode=tunnel\]/, "the new block defaults to mode=tunnel");
     &ok($out =~ /\[sel ts_1_start=start\]/, "the new block defaults to start (it was asked for)");
     &ok($out =~ /\[text ts_1_local=\]/,   "the new block's selectors are empty, not undef");
-    my @bad = ($out =~ /\[((?:yn|radio|text|pass) [a-z0-9_]+)=\0undef\]/g);
+    my @bad = ($out =~ /\[((?:yn|radio) [a-z0-9_]+)=\0undef\]/g);
     &ok(!@bad, "no radio or textbox is handed undef across the round-trip (@bad)");
 }
 
